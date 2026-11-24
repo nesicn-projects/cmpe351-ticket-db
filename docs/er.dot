@@ -1,0 +1,338 @@
+// CMPE 351 - Project 03 - S4 Event Ticketing (Ladin Tickets)
+// ER diagram v1, crow's foot notation.
+//   dot -Tpdf er.dot -o ER.pdf
+//   dot -Tsvg er.dot -o ER.svg
+
+digraph ER {
+  rankdir = TB;
+  splines = spline;
+  overlap = false;
+  nodesep = 0.45;
+  ranksep = 1.1;
+  fontname = "Helvetica";
+  labelloc = "t";
+  label = <<FONT POINT-SIZE="22"><B>Ladin Tickets &#8212; ER diagram v1 (schema ticket)</B></FONT>>;
+
+  node [shape = plain, fontname = "Helvetica", fontsize = 10];
+  edge [fontname = "Helvetica", fontsize = 9, dir = both,
+        labeldistance = 1.6, labelangle = 18, color = "#444444"];
+
+  // ---------------------------------------------------------------- venues
+
+
+
+
+
+  // ----------------------------------------------------------- events side
+
+
+
+
+  // ---------------------------------------------------------- booking side
+
+
+
+
+
+
+
+
+  // ------------------------------------------------------------ seat state
+
+
+  // ----------------------------------------------------------------- staff
+
+
+
+  subgraph cluster_venue {
+    label = <<B>Venues, halls and seat maps</B>>;
+    fontsize = 13; fontcolor = "#2E6DA4"; color = "#2E6DA4";
+    style = "rounded,filled"; fillcolor = "#F7FAFE"; margin = 14;
+  venue [label = <
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="3" BGCOLOR="#EAF2FB">
+      <TR><TD BGCOLOR="#2E6DA4"><FONT COLOR="white"><B>VENUE</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><U>venue_id</U>  PK</TD></TR>
+      <TR><TD ALIGN="LEFT">name          U1</TD></TR>
+      <TR><TD ALIGN="LEFT">city</TD></TR>
+      <TR><TD ALIGN="LEFT">address</TD></TR>
+    </TABLE>>];
+  hall [label = <
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="3" BGCOLOR="#EAF2FB">
+      <TR><TD BGCOLOR="#2E6DA4"><FONT COLOR="white"><B>HALL</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><U>hall_id</U>  PK</TD></TR>
+      <TR><TD ALIGN="LEFT">venue_id  FK, U1</TD></TR>
+      <TR><TD ALIGN="LEFT">name          U1</TD></TR>
+      <TR><TD ALIGN="LEFT">floor_no</TD></TR>
+    </TABLE>>];
+  category [label = <
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="3" BGCOLOR="#EAF2FB">
+      <TR><TD BGCOLOR="#2E6DA4"><FONT COLOR="white"><B>TICKET_CATEGORY</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><U>category_id</U>  PK</TD></TR>
+      <TR><TD ALIGN="LEFT">code              U</TD></TR>
+      <TR><TD ALIGN="LEFT">name</TD></TR>
+    </TABLE>>];
+  section [label = <
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="3" BGCOLOR="#EAF2FB">
+      <TR><TD BGCOLOR="#2E6DA4"><FONT COLOR="white"><B>SECTION</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><U>section_id</U>  PK</TD></TR>
+      <TR><TD ALIGN="LEFT">hall_id      FK, U1</TD></TR>
+      <TR><TD ALIGN="LEFT">code             U1</TD></TR>
+      <TR><TD ALIGN="LEFT">category_id  FK</TD></TR>
+    </TABLE>>];
+  seat [label = <
+    <TABLE BORDER="3" CELLBORDER="0" CELLSPACING="0" CELLPADDING="3" BGCOLOR="#EAF2FB">
+      <TR><TD BGCOLOR="#2E6DA4"><FONT COLOR="white"><B>SEAT</B>  &#171;weak&#187;</FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><U>seat_id</U>  PK (surrogate)</TD></TR>
+      <TR><TD ALIGN="LEFT">section_id   FK, U1</TD></TR>
+      <TR><TD ALIGN="LEFT">row_label        U1</TD></TR>
+      <TR><TD ALIGN="LEFT">seat_number      U1</TD></TR>
+    </TABLE>>];
+  }
+
+  subgraph cluster_organizer {
+    label = <<B>Organizers, events and performances</B>>;
+    fontsize = 13; fontcolor = "#B8761F"; color = "#B8761F";
+    style = "rounded,filled"; fillcolor = "#FEFBF6"; margin = 14;
+  organizer [label = <
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="3" BGCOLOR="#FBF0E3">
+      <TR><TD BGCOLOR="#B8761F"><FONT COLOR="white"><B>ORGANIZER</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><U>organizer_id</U>  PK</TD></TR>
+      <TR><TD ALIGN="LEFT">name</TD></TR>
+      <TR><TD ALIGN="LEFT">organizer_kind</TD></TR>
+      <TR><TD ALIGN="LEFT">email              U</TD></TR>
+      <TR><TD ALIGN="LEFT"><FONT COLOR="#A00000">commission_rate  *</FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><FONT COLOR="#A00000">contract_fee     *</FONT></TD></TR>
+      <TR><TD ALIGN="LEFT">contract_year</TD></TR>
+    </TABLE>>];
+  event [label = <
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="3" BGCOLOR="#FBF0E3">
+      <TR><TD BGCOLOR="#B8761F"><FONT COLOR="white"><B>EVENT</B>  &#171;specialization&#187;</FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><U>event_id</U>  PK</TD></TR>
+      <TR><TD ALIGN="LEFT">organizer_id  FK</TD></TR>
+      <TR><TD ALIGN="LEFT">title</TD></TR>
+      <TR><TD ALIGN="LEFT">event_kind  (disjoint discriminator)</TD></TR>
+      <TR><TD ALIGN="LEFT"><I>CONCERT:</I> artist_name, genre</TD></TR>
+      <TR><TD ALIGN="LEFT"><I>THEATRE:</I> playwright, director, age_limit</TD></TR>
+      <TR><TD ALIGN="LEFT"><I>FILM:</I> film_title, language, is_subtitled</TD></TR>
+    </TABLE>>];
+  performance [label = <
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="3" BGCOLOR="#FBF0E3">
+      <TR><TD BGCOLOR="#B8761F"><FONT COLOR="white"><B>PERFORMANCE</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><U>performance_id</U>  PK</TD></TR>
+      <TR><TD ALIGN="LEFT">event_id   FK</TD></TR>
+      <TR><TD ALIGN="LEFT">hall_id    FK, U1</TD></TR>
+      <TR><TD ALIGN="LEFT">starts_at      U1</TD></TR>
+      <TR><TD ALIGN="LEFT">ends_at</TD></TR>
+      <TR><TD ALIGN="LEFT">seats_remaining</TD></TR>
+      <TR><TD ALIGN="LEFT">perf_status</TD></TR>
+    </TABLE>>];
+  pricelist [label = <
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="3" BGCOLOR="#FDF7E3" STYLE="dashed">
+      <TR><TD BGCOLOR="#D9A441"><B>PRICE_LIST</B>  &#171;M:N + attribute&#187;</TD></TR>
+      <TR><TD ALIGN="LEFT"><U>performance_id</U>  PK, FK</TD></TR>
+      <TR><TD ALIGN="LEFT"><U>category_id</U>     PK, FK</TD></TR>
+      <TR><TD ALIGN="LEFT">price</TD></TR>
+    </TABLE>>];
+  }
+
+  subgraph cluster_customer {
+    label = <<B>Bookings, promo codes and money</B>>;
+    fontsize = 13; fontcolor = "#2E8B57"; color = "#2E8B57";
+    style = "rounded,filled"; fillcolor = "#F7FDF9"; margin = 14;
+  customer [label = <
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="3" BGCOLOR="#E8F6EC">
+      <TR><TD BGCOLOR="#2E8B57"><FONT COLOR="white"><B>CUSTOMER</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><U>customer_id</U>  PK</TD></TR>
+      <TR><TD ALIGN="LEFT">email            U</TD></TR>
+      <TR><TD ALIGN="LEFT">full_name</TD></TR>
+      <TR><TD ALIGN="LEFT">city</TD></TR>
+      <TR><TD ALIGN="LEFT">created_at</TD></TR>
+    </TABLE>>];
+  booking [label = <
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="3" BGCOLOR="#E8F6EC">
+      <TR><TD BGCOLOR="#2E8B57"><FONT COLOR="white"><B>BOOKING</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><U>booking_id</U>  PK</TD></TR>
+      <TR><TD ALIGN="LEFT">performance_id  FK</TD></TR>
+      <TR><TD ALIGN="LEFT">customer_id     FK</TD></TR>
+      <TR><TD ALIGN="LEFT">channel</TD></TR>
+      <TR><TD ALIGN="LEFT">clerk_staff_id  FK</TD></TR>
+      <TR><TD ALIGN="LEFT">booking_status</TD></TR>
+      <TR><TD ALIGN="LEFT">held_at, confirmed_at</TD></TR>
+      <TR><TD ALIGN="LEFT">vat_rate, total_amount</TD></TR>
+    </TABLE>>];
+  line [label = <
+    <TABLE BORDER="3" CELLBORDER="0" CELLSPACING="0" CELLPADDING="3" BGCOLOR="#E8F6EC">
+      <TR><TD BGCOLOR="#2E8B57"><FONT COLOR="white"><B>BOOKING_LINE</B>  &#171;weak&#187;</FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><U>booking_id</U>  PK, FK</TD></TR>
+      <TR><TD ALIGN="LEFT"><U>line_no</U>     PK</TD></TR>
+      <TR><TD ALIGN="LEFT">seat_id     FK, U1</TD></TR>
+      <TR><TD ALIGN="LEFT">unit_price  (frozen, BR4)</TD></TR>
+      <TR><TD ALIGN="LEFT">service_fee</TD></TR>
+    </TABLE>>];
+  promo [label = <
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="3" BGCOLOR="#E8F6EC">
+      <TR><TD BGCOLOR="#2E8B57"><FONT COLOR="white"><B>PROMO_CODE</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><U>promo_code_id</U>  PK</TD></TR>
+      <TR><TD ALIGN="LEFT">code               U</TD></TR>
+      <TR><TD ALIGN="LEFT">discount_percent</TD></TR>
+      <TR><TD ALIGN="LEFT">valid_from, valid_to</TD></TR>
+      <TR><TD ALIGN="LEFT">max_redemptions</TD></TR>
+    </TABLE>>];
+  redemption [label = <
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="3" BGCOLOR="#E8F6EC">
+      <TR><TD BGCOLOR="#2E8B57"><FONT COLOR="white"><B>PROMO_REDEMPTION</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><U>redemption_id</U>  PK</TD></TR>
+      <TR><TD ALIGN="LEFT">promo_code_id  FK</TD></TR>
+      <TR><TD ALIGN="LEFT">booking_id     FK, U</TD></TR>
+      <TR><TD ALIGN="LEFT">discount_amount</TD></TR>
+      <TR><TD ALIGN="LEFT">redeemed_at</TD></TR>
+    </TABLE>>];
+  payment [label = <
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="3" BGCOLOR="#E8F6EC">
+      <TR><TD BGCOLOR="#2E8B57"><FONT COLOR="white"><B>PAYMENT</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><U>payment_id</U>  PK</TD></TR>
+      <TR><TD ALIGN="LEFT">booking_id  FK</TD></TR>
+      <TR><TD ALIGN="LEFT">method</TD></TR>
+      <TR><TD ALIGN="LEFT">amount</TD></TR>
+      <TR><TD ALIGN="LEFT">paid_at</TD></TR>
+    </TABLE>>];
+  refund [label = <
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="3" BGCOLOR="#E8F6EC">
+      <TR><TD BGCOLOR="#2E8B57"><FONT COLOR="white"><B>REFUND</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><U>refund_id</U>  PK</TD></TR>
+      <TR><TD ALIGN="LEFT">booking_id  FK</TD></TR>
+      <TR><TD ALIGN="LEFT">amount</TD></TR>
+      <TR><TD ALIGN="LEFT">refunded_at</TD></TR>
+      <TR><TD ALIGN="LEFT">reason</TD></TR>
+    </TABLE>>];
+  checkin [label = <
+    <TABLE BORDER="3" CELLBORDER="0" CELLSPACING="0" CELLPADDING="3" BGCOLOR="#E8F6EC">
+      <TR><TD BGCOLOR="#2E8B57"><FONT COLOR="white"><B>CHECK_IN</B>  &#171;weak&#187;</FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><U>booking_id</U>  PK, FK</TD></TR>
+      <TR><TD ALIGN="LEFT"><U>line_no</U>     PK, FK</TD></TR>
+      <TR><TD ALIGN="LEFT">checked_in_at</TD></TR>
+      <TR><TD ALIGN="LEFT">gate</TD></TR>
+      <TR><TD ALIGN="LEFT">door_staff_id  FK</TD></TR>
+    </TABLE>>];
+  }
+
+  subgraph cluster_seatstatus {
+    label = <<B>Seat state and its history</B>>;
+    fontsize = 13; fontcolor = "#6B4C9A"; color = "#6B4C9A";
+    style = "rounded,filled"; fillcolor = "#FBF8FE"; margin = 14;
+  seatstatus [label = <
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="3" BGCOLOR="#F3EAFB">
+      <TR><TD BGCOLOR="#6B4C9A"><FONT COLOR="white"><B>SEAT_STATUS</B>  (current)</FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><U>performance_id</U>  PK, FK</TD></TR>
+      <TR><TD ALIGN="LEFT"><U>seat_id</U>         PK, FK</TD></TR>
+      <TR><TD ALIGN="LEFT">seat_state  (AVAILABLE/HELD/SOLD/BLOCKED)</TD></TR>
+      <TR><TD ALIGN="LEFT">booking_id  FK</TD></TR>
+      <TR><TD ALIGN="LEFT">changed_at</TD></TR>
+    </TABLE>>];
+  history [label = <
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="3" BGCOLOR="#F3EAFB">
+      <TR><TD BGCOLOR="#6B4C9A"><FONT COLOR="white"><B>SEAT_STATUS_HISTORY</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><U>history_id</U>  PK</TD></TR>
+      <TR><TD ALIGN="LEFT">performance_id  FK</TD></TR>
+      <TR><TD ALIGN="LEFT">seat_id         FK</TD></TR>
+      <TR><TD ALIGN="LEFT">old_state, new_state</TD></TR>
+      <TR><TD ALIGN="LEFT">booking_id      FK</TD></TR>
+      <TR><TD ALIGN="LEFT">changed_at, changed_by</TD></TR>
+    </TABLE>>];
+  }
+
+  subgraph cluster_staff {
+    label = <<B>Staff and audit</B>>;
+    fontsize = 13; fontcolor = "#A33A3A"; color = "#A33A3A";
+    style = "rounded,filled"; fillcolor = "#FEF9F9"; margin = 14;
+  staff [label = <
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="3" BGCOLOR="#FDEAEA">
+      <TR><TD BGCOLOR="#A33A3A"><FONT COLOR="white"><B>STAFF</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><U>staff_id</U>  PK</TD></TR>
+      <TR><TD ALIGN="LEFT">full_name</TD></TR>
+      <TR><TD ALIGN="LEFT">job</TD></TR>
+      <TR><TD ALIGN="LEFT">venue_id       FK  (null = head office)</TD></TR>
+      <TR><TD ALIGN="LEFT">section_id     FK, U2  (ushers only)</TD></TR>
+      <TR><TD ALIGN="LEFT">supervisor_id  FK  (recursive)</TD></TR>
+      <TR><TD ALIGN="LEFT">hired_on</TD></TR>
+    </TABLE>>];
+  usher [label = <
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="3" BGCOLOR="#FDF2F2" STYLE="dashed">
+      <TR><TD BGCOLOR="#C96A6A"><B>USHER_ASSIGNMENT</B>  &#171;M:N + attribute&#187;</TD></TR>
+      <TR><TD ALIGN="LEFT"><U>performance_id</U>  PK, FK</TD></TR>
+      <TR><TD ALIGN="LEFT"><U>section_id</U>      PK, FK</TD></TR>
+      <TR><TD ALIGN="LEFT">usher_staff_id  FK  (with section_id &#8594; STAFF.U2)</TD></TR>
+    </TABLE>>];
+  audit [label = <
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="3" BGCOLOR="#EEEEEE">
+      <TR><TD BGCOLOR="#555555"><FONT COLOR="white"><B>AUDIT_LOG</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><U>audit_id</U>  PK</TD></TR>
+      <TR><TD ALIGN="LEFT">table_name, row_key</TD></TR>
+      <TR><TD ALIGN="LEFT">old_value jsonb, new_value jsonb</TD></TR>
+      <TR><TD ALIGN="LEFT">changed_by, changed_at</TD></TR>
+      <TR><TD ALIGN="LEFT"><I>written only by triggers (BR11)</I></TD></TR>
+    </TABLE>>];
+  }
+
+  // ============================================================= relations
+  // venue / hall / section / seat
+  venue -> hall          [label = "has",         taillabel = "1..1", headlabel = "1..N", arrowtail = teetee, arrowhead = crowtee];
+  hall -> section        [label = "is divided into", taillabel = "1..1", headlabel = "1..N", arrowtail = teetee, arrowhead = crowtee];
+  category -> section    [label = "priced as",   taillabel = "1..1", headlabel = "0..N", arrowtail = teetee, arrowhead = crowodot];
+  section -> seat        [label = "contains",    taillabel = "1..1", headlabel = "1..N", arrowtail = teetee, arrowhead = crowtee, penwidth = 2.2, color = "#1A1A1A"];
+
+  // organizer / event / performance / price list
+  organizer -> event     [label = "puts on",     taillabel = "1..1", headlabel = "1..N", arrowtail = teetee, arrowhead = crowtee];
+  event -> performance   [label = "is played as", taillabel = "1..1", headlabel = "1..N", arrowtail = teetee, arrowhead = crowtee];
+  hall -> performance    [label = "hosts",       taillabel = "1..1", headlabel = "0..N", arrowtail = teetee, arrowhead = crowodot];
+  performance -> pricelist [label = "prices",    taillabel = "1..1", headlabel = "1..N", arrowtail = teetee, arrowhead = crowtee];
+  category -> pricelist  [label = "priced in",   taillabel = "1..1", headlabel = "0..N", arrowtail = teetee, arrowhead = crowodot];
+
+  // bookings
+  performance -> booking [label = "is booked by", taillabel = "1..1", headlabel = "0..N", arrowtail = teetee, arrowhead = crowodot];
+  customer -> booking    [label = "makes",       taillabel = "1..1", headlabel = "0..N", arrowtail = teetee, arrowhead = crowodot];
+  staff -> booking       [label = "sold by clerk", taillabel = "0..1", headlabel = "0..N", arrowtail = teeodot, arrowhead = crowodot, style = dashed];
+  booking -> line        [label = "consists of", taillabel = "1..1", headlabel = "1..N", arrowtail = teetee, arrowhead = crowtee, penwidth = 2.2, color = "#1A1A1A"];
+  seat -> line           [label = "is ticketed as", taillabel = "1..1", headlabel = "0..N", arrowtail = teetee, arrowhead = crowodot];
+
+  // promo, money
+  promo -> redemption    [label = "is redeemed in", taillabel = "1..1", headlabel = "0..N", arrowtail = teetee, arrowhead = crowodot];
+  booking -> redemption  [label = "uses",        taillabel = "1..1", headlabel = "0..1", arrowtail = teetee, arrowhead = teeodot];
+  booking -> payment     [label = "is paid by",  taillabel = "1..1", headlabel = "0..N", arrowtail = teetee, arrowhead = crowodot];
+  booking -> refund      [label = "is refunded by", taillabel = "1..1", headlabel = "0..N", arrowtail = teetee, arrowhead = crowodot];
+  line -> checkin        [label = "is checked in as", taillabel = "1..1", headlabel = "0..1", arrowtail = teetee, arrowhead = teeodot, penwidth = 2.2, color = "#1A1A1A"];
+  staff -> checkin       [label = "checked by door staff", taillabel = "1..1", headlabel = "0..N", arrowtail = teetee, arrowhead = crowodot, style = dashed];
+
+  // seat state
+  performance -> seatstatus [label = "seat map of", taillabel = "1..1", headlabel = "1..N", arrowtail = teetee, arrowhead = crowtee];
+  seat -> seatstatus     [label = "has state",    taillabel = "1..1", headlabel = "0..N", arrowtail = teetee, arrowhead = crowodot];
+  booking -> seatstatus  [label = "holds / owns", taillabel = "0..1", headlabel = "0..N", arrowtail = teeodot, arrowhead = crowodot, style = dashed];
+  performance -> history [label = "logged for",   taillabel = "1..1", headlabel = "0..N", arrowtail = teetee, arrowhead = crowodot];
+  seat -> history        [label = "logged for",   taillabel = "1..1", headlabel = "0..N", arrowtail = teetee, arrowhead = crowodot];
+
+  // staff
+  staff -> staff         [label = "supervises",  taillabel = "0..1", headlabel = "0..N", arrowtail = teeodot, arrowhead = crowodot];
+  venue -> staff         [label = "employs",     taillabel = "0..1", headlabel = "0..N", arrowtail = teeodot, arrowhead = crowodot];
+  section -> staff       [label = "home section of usher", taillabel = "0..1", headlabel = "0..N", arrowtail = teeodot, arrowhead = crowodot, style = dashed];
+  performance -> usher   [label = "is staffed by", taillabel = "1..1", headlabel = "0..N", arrowtail = teetee, arrowhead = crowodot];
+  section -> usher       [label = "is watched in", taillabel = "1..1", headlabel = "0..N", arrowtail = teetee, arrowhead = crowodot];
+  staff -> usher         [label = "works as usher", taillabel = "1..1", headlabel = "0..N", arrowtail = teetee, arrowhead = crowodot];
+
+  // ---------------------------------------------------------------- legend
+  legend [shape = plain, label = <
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="2" CELLPADDING="3" BGCOLOR="#FFFFFF">
+      <TR><TD COLSPAN="2" BGCOLOR="#333333"><FONT COLOR="white"><B>How to read this diagram</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><B>1..1</B></TD><TD ALIGN="LEFT">exactly one &#8212; total participation</TD></TR>
+      <TR><TD ALIGN="LEFT"><B>0..1</B></TD><TD ALIGN="LEFT">at most one &#8212; partial participation</TD></TR>
+      <TR><TD ALIGN="LEFT"><B>1..N</B></TD><TD ALIGN="LEFT">one or more &#8212; total participation</TD></TR>
+      <TR><TD ALIGN="LEFT"><B>0..N</B></TD><TD ALIGN="LEFT">zero or more &#8212; partial participation</TD></TR>
+      <TR><TD ALIGN="LEFT">crow's foot</TD><TD ALIGN="LEFT">the &#8220;many&#8221; end; bar = total, circle = partial</TD></TR>
+      <TR><TD ALIGN="LEFT">thick box</TD><TD ALIGN="LEFT">weak entity</TD></TR>
+      <TR><TD ALIGN="LEFT">thick edge</TD><TD ALIGN="LEFT">identifying relationship</TD></TR>
+      <TR><TD ALIGN="LEFT">dashed box</TD><TD ALIGN="LEFT">M:N relationship carrying attributes</TD></TR>
+      <TR><TD ALIGN="LEFT">dashed edge</TD><TD ALIGN="LEFT">optional / role-bearing relationship</TD></TR>
+      <TR><TD ALIGN="LEFT"><U>underline</U></TD><TD ALIGN="LEFT">primary key attribute</TD></TR>
+      <TR><TD ALIGN="LEFT">U, U1, U2</TD><TD ALIGN="LEFT">unique constraint (same number = same constraint)</TD></TR>
+      <TR><TD ALIGN="LEFT"><FONT COLOR="#A00000">red *</FONT></TD><TD ALIGN="LEFT">confidential column (BR12)</TD></TR>
+    </TABLE>>];
+}
