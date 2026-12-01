@@ -24,7 +24,11 @@ docs/02_er_diagram.md      Part A — how to read the ER diagram, modelling deci
 docs/er.dot                ER diagram source (Graphviz)
 docs/ER.pdf, docs/ER.svg   ER diagram v1, rendered
 docs/03_normalization.md   Part B — B1 mapping, B2 legacy export, B3 3NF-not-BCNF, B4 own tables
-sql/                       (M2) schema, functions, triggers, views, queries, tests
+docs/verify_fds.py         checks every normalization claim of Part B
+docs/verification.md       recorded output of the checks, with their exit codes
+sql/00_reset.sql           drops only this project's schema and roles
+sql/01_schema.sql          tables, domains, enums and constraints
+sql/20_tests.sql           negative and positive tests for the constraints
 perf/                      (final) performance data generator
 concurrency/               (final) the four concurrency experiments
 ```
@@ -70,6 +74,31 @@ python3 docs/verify_fds.py --self-test  # passes only if the corrupted input is 
 no longer reaches all 16 attributes, so the closure check, the candidate-key check
 and the BCNF check of `ORDER_LINE` all fail.
  
+## Running the constraint tests
+
+`sql/20_tests.sql` tries to break each constraint in turn and prints `PASS` when
+the database rejects the change. If a statement that should fail is accepted, the
+test raises an exception and `psql` stops with a non-zero exit code, so a missing
+constraint cannot pass unnoticed. Everything runs in one transaction that is
+rolled back, so the script changes nothing and can be re-run.
+
+```bash
+createdb ticketdb
+psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/00_reset.sql -f sql/01_schema.sql
+psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/20_tests.sql   # expected: all PASS, exit code 0
+```
+
+| Command | Expected exit code |
+|---|---|
+| `psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/20_tests.sql` | `0` |
+| the same, with any one constraint dropped | `3` |
+| `python3 docs/verify_fds.py` | `0` |
+| `python3 docs/verify_fds.py --broken` | `1` |
+| `python3 docs/verify_fds.py --self-test` | `0` |
+
+`docs/verification.md` holds the recorded output of all of these, including a run
+with `venue_city_ck` dropped, which fails at test 1 and exits with code 3.
+
 ## AI tools
  
 Claude (Anthropic) was used while preparing this project. A full statement of
