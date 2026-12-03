@@ -1,16 +1,14 @@
--- 20_tests.sql — negative and positive tests for the constraints in the schema.
+-- 20_tests.sql — checks that the constraints in 01_schema.sql actually work.
 --
 --   psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/20_tests.sql
---     every test prints PASS            -> exit code 0
---     any test that should have failed  -> an exception, exit code 3
+--     all tests pass   -> exit code 0
+--     a test fails     -> exit code 3
 --
--- Each negative test performs a statement that MUST be rejected. If the database
--- rejects it, the EXCEPTION handler prints PASS. If the statement unexpectedly
--- succeeds, the test raises an exception itself and the script stops with a
--- non-zero exit code, so a missing constraint can never pass unnoticed.
---
--- Everything runs inside one transaction that is rolled back at the end, so the
--- script leaves no rows behind and can be run any number of times.
+-- Each negative test tries something that MUST be rejected. If the database
+-- rejects it, we catch the exception and print PASS. If it is accepted by
+-- mistake, we raise our own exception and the script stops (exit code 3).
+-- Everything runs in one transaction and is rolled back at the end, so the
+-- database is left unchanged and the script can be run again any time.
 
 \set ON_ERROR_STOP on
 BEGIN;
@@ -40,120 +38,117 @@ INSERT INTO performance (event_id, hall_id, starts_at, ends_at)
 
 -- 1 --------------------------------------------------------------------
 DO $$ BEGIN
-    INSERT INTO ticket.venue (name, city, address) VALUES ('Yurtdışı', 'Paris', 'x');
-    RAISE EXCEPTION 'FAIL: venue_city_ck accepted a city outside the six';
+    INSERT INTO venue (name, city, address) VALUES ('Yurtdışı', 'Paris', 'x');
+    RAISE EXCEPTION 'FAIL: a city outside the six was accepted';
 EXCEPTION WHEN check_violation THEN
     RAISE NOTICE 'PASS  venue_city_ck          rejects a city outside the six';
 END $$;
 
 -- 2 --------------------------------------------------------------------
 DO $$ BEGIN
-    INSERT INTO ticket.seat (section_id, row_label, seat_number)
-        SELECT section_id, 'A', 1 FROM ticket.section WHERE code = 'TPAR';
-    RAISE EXCEPTION 'FAIL: seat_natural_uq accepted a duplicate seat';
+    INSERT INTO seat (section_id, row_label, seat_number)
+        SELECT section_id, 'A', 1 FROM section WHERE code = 'TPAR';
+    RAISE EXCEPTION 'FAIL: a duplicate seat was accepted';
 EXCEPTION WHEN unique_violation THEN
-    RAISE NOTICE 'PASS  seat_natural_uq        rejects the same row+number twice in a section';
+    RAISE NOTICE 'PASS  seat_natural_uq        rejects the same seat twice';
 END $$;
 
 -- 3 --------------------------------------------------------------------
 DO $$ BEGIN
-    INSERT INTO ticket.seat (section_id, row_label, seat_number)
-        SELECT section_id, 'a12', 5 FROM ticket.section WHERE code = 'TPAR';
-    RAISE EXCEPTION 'FAIL: seat_row_ck accepted a malformed row label';
+    INSERT INTO seat (section_id, row_label, seat_number)
+        SELECT section_id, 'a12', 5 FROM section WHERE code = 'TPAR';
+    RAISE EXCEPTION 'FAIL: a malformed row label was accepted';
 EXCEPTION WHEN check_violation THEN
     RAISE NOTICE 'PASS  seat_row_ck            rejects a malformed row label';
 END $$;
 
 -- 4 --------------------------------------------------------------------
 DO $$ BEGIN
-    DELETE FROM ticket.venue WHERE name = 'Test Sahne';
-    RAISE EXCEPTION 'FAIL: BR10 allowed deleting a venue that still has a hall';
+    DELETE FROM venue WHERE name = 'Test Sahne';
+    RAISE EXCEPTION 'FAIL: a venue with a hall was deleted';
 EXCEPTION WHEN foreign_key_violation THEN
     RAISE NOTICE 'PASS  BR10 ON DELETE RESTRICT keeps a referenced venue';
 END $$;
 
 -- 5 --------------------------------------------------------------------
 DO $$ BEGIN
-    INSERT INTO ticket.event (organizer_id, title, event_kind, artist_name, playwright, director)
+    INSERT INTO event (organizer_id, title, event_kind, artist_name, playwright, director)
         SELECT organizer_id, 'Karışık Tür', 'CONCERT', 'A', 'B', 'C'
-        FROM ticket.organizer WHERE name = 'Test Organizatör';
-    RAISE EXCEPTION 'FAIL: event_subtype_ck accepted a concert carrying theatre columns';
+        FROM organizer WHERE name = 'Test Organizatör';
+    RAISE EXCEPTION 'FAIL: a concert with theatre columns was accepted';
 EXCEPTION WHEN check_violation THEN
-    RAISE NOTICE 'PASS  event_subtype_ck       specialization is disjoint';
+    RAISE NOTICE 'PASS  event_subtype_ck       a row cannot mix two event kinds';
 END $$;
 
 -- 6 --------------------------------------------------------------------
 DO $$ BEGIN
-    INSERT INTO ticket.event (organizer_id, title, event_kind, language, is_subtitled)
-        SELECT organizer_id, 'Eksik Film', 'FILM', 'Türkçe', false
-        FROM ticket.organizer WHERE name = 'Test Organizatör';
-    RAISE EXCEPTION 'FAIL: event_subtype_ck accepted a film without a film title';
+    INSERT INTO event (organizer_id, title, event_kind, language)
+        SELECT organizer_id, 'Eksik Film', 'FILM', 'Türkçe'
+        FROM organizer WHERE name = 'Test Organizatör';
+    RAISE EXCEPTION 'FAIL: a film without a title was accepted';
 EXCEPTION WHEN check_violation THEN
-    RAISE NOTICE 'PASS  event_subtype_ck       specialization is complete';
+    RAISE NOTICE 'PASS  event_subtype_ck       a film needs its own columns filled in';
 END $$;
 
 -- 7 --------------------------------------------------------------------
 DO $$ BEGIN
-    INSERT INTO ticket.performance (event_id, hall_id, starts_at, ends_at)
+    INSERT INTO performance (event_id, hall_id, starts_at, ends_at)
         SELECT e.event_id, h.hall_id, '2026-06-02 20:00+03', '2026-06-02 19:00+03'
-        FROM ticket.event e, ticket.hall h
-        WHERE e.title = 'Test Konseri' AND h.name = 'Test Salon';
-    RAISE EXCEPTION 'FAIL: performance_time_ck accepted an end before the start';
+        FROM event e, hall h WHERE e.title = 'Test Konseri' AND h.name = 'Test Salon';
+    RAISE EXCEPTION 'FAIL: an end time before the start was accepted';
 EXCEPTION WHEN check_violation THEN
     RAISE NOTICE 'PASS  performance_time_ck    rejects an end before the start';
 END $$;
 
 -- 8 --------------------------------------------------------------------
 DO $$ BEGIN
-    INSERT INTO ticket.performance (event_id, hall_id, starts_at, ends_at)
+    INSERT INTO performance (event_id, hall_id, starts_at, ends_at)
         SELECT e.event_id, h.hall_id, '2026-06-01 20:00+03', '2026-06-01 23:00+03'
-        FROM ticket.event e, ticket.hall h
-        WHERE e.title = 'Test Konseri' AND h.name = 'Test Salon';
-    RAISE EXCEPTION 'FAIL: two performances started in one hall at the same moment';
+        FROM event e, hall h WHERE e.title = 'Test Konseri' AND h.name = 'Test Salon';
+    RAISE EXCEPTION 'FAIL: two performances started in one hall at once';
 EXCEPTION WHEN unique_violation THEN
     RAISE NOTICE 'PASS  performance_hall_start_uq  one hall cannot start two at once';
 END $$;
 
 -- 9 --------------------------------------------------------------------
 DO $$ BEGIN
-    INSERT INTO ticket.price_list (performance_id, category_id, price)
+    INSERT INTO price_list (performance_id, category_id, price)
         SELECT p.performance_id, c.category_id, 0.00
-        FROM ticket.performance p, ticket.ticket_category c WHERE c.code = 'TVIP';
-    RAISE EXCEPTION 'FAIL: price_positive_ck accepted a ticket priced at 0';
+        FROM performance p, ticket_category c WHERE c.code = 'TVIP';
+    RAISE EXCEPTION 'FAIL: a free ticket was accepted';
 EXCEPTION WHEN check_violation THEN
     RAISE NOTICE 'PASS  price_positive_ck      rejects a ticket priced at 0';
 END $$;
 
 -- 10 -------------------------------------------------------------------
 DO $$ BEGIN
-    UPDATE ticket.performance SET seats_remaining = -1;
-    RAISE EXCEPTION 'FAIL: BR1 allowed seats_remaining to go negative';
+    UPDATE performance SET seats_remaining = -1;
+    RAISE EXCEPTION 'FAIL: seats_remaining went negative';
 EXCEPTION WHEN check_violation THEN
     RAISE NOTICE 'PASS  BR1 performance_seats_ck  seats_remaining never goes negative';
 END $$;
 
 -- 11 -------------------------------------------------------------------
 DO $$ BEGIN
-    PERFORM (-1)::ticket.money_try;
-    RAISE EXCEPTION 'FAIL: domain money_try accepted a negative amount';
+    PERFORM (-1)::money_try;
+    RAISE EXCEPTION 'FAIL: a negative amount was accepted';
 EXCEPTION WHEN check_violation THEN
     RAISE NOTICE 'PASS  domain money_try       rejects a negative amount';
 END $$;
 
 -- 12 -------------------------------------------------------------------
 DO $$ BEGIN
-    PERFORM (150)::ticket.percent;
-    RAISE EXCEPTION 'FAIL: domain percent accepted a value above 100';
+    PERFORM (150)::percent;
+    RAISE EXCEPTION 'FAIL: a value above 100 was accepted';
 EXCEPTION WHEN check_violation THEN
     RAISE NOTICE 'PASS  domain percent         rejects a value above 100';
 END $$;
 
 -- 13 -------------------------------------------------------------------
 DO $$ BEGIN
-    INSERT INTO ticket.organizer (name, organizer_kind, email,
-                                  commission_rate, contract_fee, contract_year)
+    INSERT INTO organizer (name, organizer_kind, email, commission_rate, contract_fee, contract_year)
         VALUES ('Hatalı Eposta', 'FILM_DISTRIBUTOR', 'not-an-email', 10, 500, 2026);
-    RAISE EXCEPTION 'FAIL: organizer_email_ck accepted a malformed address';
+    RAISE EXCEPTION 'FAIL: a malformed email was accepted';
 EXCEPTION WHEN check_violation THEN
     RAISE NOTICE 'PASS  organizer_email_ck     rejects a malformed address';
 END $$;
@@ -165,11 +160,11 @@ END $$;
 DO $$
 DECLARE n int;
 BEGIN
-    INSERT INTO ticket.price_list (performance_id, category_id, price)
+    INSERT INTO price_list (performance_id, category_id, price)
         SELECT p.performance_id, c.category_id, 750.00
-        FROM ticket.performance p, ticket.ticket_category c WHERE c.code = 'TVIP';
+        FROM performance p, ticket_category c WHERE c.code = 'TVIP';
     GET DIAGNOSTICS n = ROW_COUNT;
-    IF n <> 1 THEN RAISE EXCEPTION 'FAIL: a valid price list row was not inserted'; END IF;
+    IF n <> 1 THEN RAISE EXCEPTION 'FAIL: a valid price was rejected'; END IF;
     RAISE NOTICE 'PASS  a valid price list row is accepted';
 END $$;
 
@@ -177,8 +172,8 @@ END $$;
 DO $$
 DECLARE label text;
 BEGIN
-    SELECT ticket.seat_label(seat_id) INTO label
-    FROM ticket.seat s JOIN ticket.section sc USING (section_id) WHERE sc.code = 'TPAR';
+    SELECT seat_label(seat_id) INTO label
+    FROM seat s JOIN section sc USING (section_id) WHERE sc.code = 'TPAR';
     IF label <> 'TPAR-A1' THEN
         RAISE EXCEPTION 'FAIL: seat_label returned % instead of TPAR-A1', label;
     END IF;
@@ -187,9 +182,9 @@ END $$;
 
 -- 16 -------------------------------------------------------------------
 DO $$ BEGIN
-    INSERT INTO ticket.event (organizer_id, title, event_kind, playwright, director, age_limit)
+    INSERT INTO event (organizer_id, title, event_kind, playwright, director, age_limit)
         SELECT organizer_id, 'Test Oyunu', 'THEATRE', 'Yazar', 'Yönetmen', 12
-        FROM ticket.organizer WHERE name = 'Test Organizatör';
+        FROM organizer WHERE name = 'Test Organizatör';
     RAISE NOTICE 'PASS  a valid theatre event is accepted';
 END $$;
 
