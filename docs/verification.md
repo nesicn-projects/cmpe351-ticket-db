@@ -41,3 +41,30 @@ the legacy table, and three independent checks notice it: the closure is 14
 instead of 16, the candidate key comes out as `(category_code, order_no,
 seat_code)` instead of `(order_no, seat_code)`, and `ORDER_LINE` is no longer in
 BCNF. Exit code 1.
+
+**A wrong setup error.** Catching the error class alone is not enough: a mistake
+in a test's own fixture can raise the same class from a different constraint, and
+the test would still print `PASS`. Every negative test therefore reads the
+constraint that actually fired and fails unless it is the expected one:
+
+```sql
+EXCEPTION WHEN check_violation THEN
+    GET STACKED DIAGNOSTICS c = CONSTRAINT_NAME;
+    IF c <> 'seat_row_ck' THEN
+        RAISE EXCEPTION 'FAIL: % fired instead of seat_row_ck', c;
+    END IF;
+```
+
+Demonstration. Test 3 must be rejected by `seat_row_ck` (a malformed row label).
+Changing its fixture to `('A', 999)` keeps the row label valid and breaks
+`seat_number_ck` instead — a different constraint, still a `check_violation`:
+
+| Version of the test | Result |
+|---|---|
+| before this commit | `PASS  seat_row_ck  rejects a malformed row label`, exit code `0` — wrong |
+| after this commit | `ERROR:  FAIL: seat_number_ck fired instead of seat_row_ck`, exit code `3` |
+
+The constraint name is also the more portable check. A violated
+`ON DELETE RESTRICT` (test 4) raises `23001 restrict_violation` on PostgreSQL 18
+but `23503 foreign_key_violation` on 16, while the constraint name is
+`hall_venue_id_fkey` on both.
