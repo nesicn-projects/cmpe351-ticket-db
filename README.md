@@ -13,7 +13,7 @@ check-in at the door, and the staff who run it all.
 | Student | Hümeyra Nesibe Çetinkaya |
 | Scenario | S4 — Event Ticketing |
 | Schema | `ticket` |
-| PostgreSQL | 17 |
+| PostgreSQL | 18 |
  
 ## Repository layout
  
