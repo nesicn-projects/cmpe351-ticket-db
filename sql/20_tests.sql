@@ -240,10 +240,195 @@ EXCEPTION WHEN check_violation THEN
     RAISE NOTICE 'PASS  organizer_email_ck     rejects a malformed address';
 END $$;
 
+-- ------------------------------------------- fixtures for the tables of part 3
+INSERT INTO section (hall_id, code, category_id)
+    SELECT h.hall_id, 'TBAL', c.category_id
+    FROM hall h, ticket_category c WHERE h.name = 'Test Salon' AND c.code = 'TVIP';
+INSERT INTO customer (full_name, email, city)
+    VALUES ('Test Müşteri', 'musteri@ladin.example', 'Izmir');
+INSERT INTO staff (full_name, job_title, venue_id, hired_on)
+    SELECT 'Test Gişeci', 'box office clerk', venue_id, DATE '2026-01-05'
+    FROM venue WHERE name = 'Test Sahne';
+INSERT INTO staff (full_name, job_title, venue_id, section_id, hired_on)
+    SELECT 'Test Yer Gösterici', 'usher', h.venue_id, s.section_id, DATE '2026-01-05'
+    FROM hall h, section s WHERE h.name = 'Test Salon' AND s.code = 'TPAR';
+INSERT INTO booking (performance_id, customer_id, clerk_staff_id, channel)
+    SELECT p.performance_id, c.customer_id, st.staff_id, 'BOX_OFFICE'
+    FROM performance p, customer c, staff st
+    WHERE c.full_name = 'Test Müşteri' AND st.job_title = 'box office clerk';
+INSERT INTO booking_line (booking_id, line_no, seat_id, unit_price)
+    SELECT b.booking_id, 1, s.seat_id, 750.00
+    FROM booking b, seat s JOIN section sc USING (section_id)
+    WHERE sc.code = 'TPAR';
+INSERT INTO check_in (booking_id, line_no, door_staff_id, gate)
+    SELECT b.booking_id, 1, st.staff_id, 'A'
+    FROM booking b, staff st WHERE st.job_title = 'usher';
+INSERT INTO promo_code (code, discount_pct, valid_from, valid_to, max_redemptions)
+    VALUES ('TEST10', 10.00, DATE '2026-01-01', DATE '2026-12-31', 5),
+           ('TEST20', 20.00, DATE '2026-01-01', DATE '2026-12-31', 5);
+INSERT INTO promo_redemption (promo_code_id, booking_id)
+    SELECT pc.promo_code_id, b.booking_id FROM promo_code pc, booking b WHERE pc.code = 'TEST10';
+INSERT INTO seat_status (performance_id, seat_id, state, booking_id)
+    SELECT p.performance_id, s.seat_id, 'HELD', b.booking_id
+    FROM performance p, booking b, seat s JOIN section sc USING (section_id)
+    WHERE sc.code = 'TPAR';
+
+-- 14 -------------------------------------------------------------------
+DO $$
+DECLARE c text;
+BEGIN
+    INSERT INTO booking (performance_id, customer_id, clerk_staff_id, channel)
+        SELECT p.performance_id, cu.customer_id, st.staff_id, 'ONLINE'
+        FROM performance p, customer cu, staff st WHERE st.job_title = 'box office clerk';
+    RAISE EXCEPTION 'FAIL: an online sale was given a box-office clerk';
+EXCEPTION WHEN check_violation THEN
+    GET STACKED DIAGNOSTICS c = CONSTRAINT_NAME;
+    IF c <> 'booking_clerk_ck' THEN
+        RAISE EXCEPTION 'FAIL: % fired instead of booking_clerk_ck', c;
+    END IF;
+    RAISE NOTICE 'PASS  booking_clerk_ck       only a box-office sale has a clerk';
+END $$;
+
+-- 15 -------------------------------------------------------------------
+DO $$
+DECLARE c text;
+BEGIN
+    INSERT INTO booking_line (booking_id, line_no, seat_id, unit_price)
+        SELECT bl.booking_id, 2, bl.seat_id, 750.00 FROM booking_line bl;
+    RAISE EXCEPTION 'FAIL: one booking took the same seat twice';
+EXCEPTION WHEN unique_violation THEN
+    GET STACKED DIAGNOSTICS c = CONSTRAINT_NAME;
+    IF c <> 'line_seat_uq' THEN
+        RAISE EXCEPTION 'FAIL: % fired instead of line_seat_uq', c;
+    END IF;
+    RAISE NOTICE 'PASS  line_seat_uq           one seat appears once per booking';
+END $$;
+
+-- 16 -------------------------------------------------------------------
+DO $$
+DECLARE c text;
+BEGIN
+    INSERT INTO seat_status (performance_id, seat_id, state, booking_id)
+        SELECT performance_id, seat_id, 'SOLD', booking_id FROM seat_status;
+    RAISE EXCEPTION 'FAIL: one seat got two current statuses';
+EXCEPTION WHEN unique_violation THEN
+    GET STACKED DIAGNOSTICS c = CONSTRAINT_NAME;
+    IF c <> 'seat_status_pkey' THEN
+        RAISE EXCEPTION 'FAIL: % fired instead of seat_status_pkey', c;
+    END IF;
+    RAISE NOTICE 'PASS  BR1 seat_status_pkey   one seat, one status per performance';
+END $$;
+
+-- 17 -------------------------------------------------------------------
+DO $$
+DECLARE c text;
+BEGIN
+    INSERT INTO check_in (booking_id, line_no, door_staff_id, gate)
+        SELECT booking_id, line_no, door_staff_id, 'B' FROM check_in;
+    RAISE EXCEPTION 'FAIL: the same ticket was checked in twice';
+EXCEPTION WHEN unique_violation THEN
+    GET STACKED DIAGNOSTICS c = CONSTRAINT_NAME;
+    IF c <> 'check_in_pkey' THEN
+        RAISE EXCEPTION 'FAIL: % fired instead of check_in_pkey', c;
+    END IF;
+    RAISE NOTICE 'PASS  BR3 check_in_pkey      a ticket is checked in at most once';
+END $$;
+
+-- 18 -------------------------------------------------------------------
+DO $$
+DECLARE c text;
+BEGIN
+    -- the usher's own section is TPAR, so TBAL must be refused
+    INSERT INTO usher_assignment (performance_id, section_id, usher_staff_id)
+        SELECT p.performance_id, sc.section_id, st.staff_id
+        FROM performance p, section sc, staff st
+        WHERE sc.code = 'TBAL' AND st.job_title = 'usher';
+    RAISE EXCEPTION 'FAIL: an usher was assigned to a section that is not his';
+EXCEPTION WHEN foreign_key_violation THEN
+    GET STACKED DIAGNOSTICS c = CONSTRAINT_NAME;
+    IF c <> 'usher_staff_section_fk' THEN
+        RAISE EXCEPTION 'FAIL: % fired instead of usher_staff_section_fk', c;
+    END IF;
+    RAISE NOTICE 'PASS  B3 usher_staff_section_fk  an usher keeps his own section';
+END $$;
+
+-- 19 -------------------------------------------------------------------
+DO $$
+DECLARE c text;
+BEGIN
+    INSERT INTO promo_redemption (promo_code_id, booking_id)
+        SELECT pc.promo_code_id, b.booking_id FROM promo_code pc, booking b WHERE pc.code = 'TEST20';
+    RAISE EXCEPTION 'FAIL: one booking used two promo codes';
+EXCEPTION WHEN unique_violation THEN
+    GET STACKED DIAGNOSTICS c = CONSTRAINT_NAME;
+    IF c <> 'redemption_booking_uq' THEN
+        RAISE EXCEPTION 'FAIL: % fired instead of redemption_booking_uq', c;
+    END IF;
+    RAISE NOTICE 'PASS  BR5 redemption_booking_uq  one promo code per booking';
+END $$;
+
+-- 20 -------------------------------------------------------------------
+DO $$
+DECLARE c text;
+BEGIN
+    UPDATE staff SET supervisor_id = staff_id WHERE job_title = 'usher';
+    RAISE EXCEPTION 'FAIL: a staff member became their own supervisor';
+EXCEPTION WHEN check_violation THEN
+    GET STACKED DIAGNOSTICS c = CONSTRAINT_NAME;
+    IF c <> 'staff_boss_ck' THEN
+        RAISE EXCEPTION 'FAIL: % fired instead of staff_boss_ck', c;
+    END IF;
+    RAISE NOTICE 'PASS  staff_boss_ck          nobody supervises themselves';
+END $$;
+
+-- 21 -------------------------------------------------------------------
+DO $$
+DECLARE c text;
+BEGIN
+    UPDATE seat_status SET state = 'SOLD', booking_id = NULL;
+    RAISE EXCEPTION 'FAIL: a sold seat was left without a booking';
+EXCEPTION WHEN check_violation THEN
+    GET STACKED DIAGNOSTICS c = CONSTRAINT_NAME;
+    IF c <> 'seat_status_booking_ck' THEN
+        RAISE EXCEPTION 'FAIL: % fired instead of seat_status_booking_ck', c;
+    END IF;
+    RAISE NOTICE 'PASS  seat_status_booking_ck  a held or sold seat has a booking';
+END $$;
+
+-- 22 -------------------------------------------------------------------
+DO $$
+DECLARE c text;
+BEGIN
+    INSERT INTO seat_status_history (performance_id, seat_id, old_state, new_state)
+        SELECT performance_id, seat_id, 'HELD', 'HELD' FROM seat_status;
+    RAISE EXCEPTION 'FAIL: a history row that changes nothing was accepted';
+EXCEPTION WHEN check_violation THEN
+    GET STACKED DIAGNOSTICS c = CONSTRAINT_NAME;
+    IF c <> 'history_change_ck' THEN
+        RAISE EXCEPTION 'FAIL: % fired instead of history_change_ck', c;
+    END IF;
+    RAISE NOTICE 'PASS  BR6 history_change_ck  every history row is a real change';
+END $$;
+
+-- 23 -------------------------------------------------------------------
+DO $$
+DECLARE c text;
+BEGIN
+    INSERT INTO promo_code (code, discount_pct, valid_from, valid_to, max_redemptions)
+        VALUES ('TESTBAD', 10.00, DATE '2026-12-31', DATE '2026-01-01', 5);
+    RAISE EXCEPTION 'FAIL: a promo code ending before it starts was accepted';
+EXCEPTION WHEN check_violation THEN
+    GET STACKED DIAGNOSTICS c = CONSTRAINT_NAME;
+    IF c <> 'promo_period_ck' THEN
+        RAISE EXCEPTION 'FAIL: % fired instead of promo_period_ck', c;
+    END IF;
+    RAISE NOTICE 'PASS  BR5 promo_period_ck    a validity period cannot run backwards';
+END $$;
+
 \echo ''
 \echo '=== positive tests: each statement below MUST be accepted ==='
 
--- 14 -------------------------------------------------------------------
+-- 24 -------------------------------------------------------------------
 DO $$
 DECLARE n int;
 BEGIN
@@ -255,7 +440,7 @@ BEGIN
     RAISE NOTICE 'PASS  a valid price list row is accepted';
 END $$;
 
--- 15 -------------------------------------------------------------------
+-- 25 -------------------------------------------------------------------
 DO $$
 DECLARE label text;
 BEGIN
@@ -267,12 +452,37 @@ BEGIN
     RAISE NOTICE 'PASS  seat_label derives % from section, row and number', label;
 END $$;
 
--- 16 -------------------------------------------------------------------
+-- 26 -------------------------------------------------------------------
 DO $$ BEGIN
     INSERT INTO event (organizer_id, title, event_kind, playwright, director, age_limit)
         SELECT organizer_id, 'Test Oyunu', 'THEATRE', 'Yazar', 'Yönetmen', 12
         FROM organizer WHERE name = 'Test Organizatör';
     RAISE NOTICE 'PASS  a valid theatre event is accepted';
+END $$;
+
+-- 27 -------------------------------------------------------------------
+DO $$
+DECLARE n int;
+BEGIN
+    INSERT INTO usher_assignment (performance_id, section_id, usher_staff_id)
+        SELECT p.performance_id, st.section_id, st.staff_id
+        FROM performance p, staff st WHERE st.job_title = 'usher';
+    GET DIAGNOSTICS n = ROW_COUNT;
+    IF n <> 1 THEN RAISE EXCEPTION 'FAIL: a valid usher assignment was rejected'; END IF;
+    RAISE NOTICE 'PASS  an usher assigned to his own section is accepted';
+END $$;
+
+-- 28 -------------------------------------------------------------------
+DO $$
+DECLARE n int;
+BEGIN
+    INSERT INTO payment (booking_id, method, amount)
+        SELECT booking_id, 'CARD', 910.00 FROM booking;
+    INSERT INTO refund (payment_id, amount, reason)
+        SELECT payment_id, 100.00, 'partial refund' FROM payment;
+    GET DIAGNOSTICS n = ROW_COUNT;
+    IF n <> 1 THEN RAISE EXCEPTION 'FAIL: a valid refund was rejected'; END IF;
+    RAISE NOTICE 'PASS  a booking takes a payment and a partial refund';
 END $$;
 
 \echo ''

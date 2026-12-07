@@ -32,7 +32,7 @@ ERROR:  FAIL: venue_city_ck accepted a city outside the six
 exit code 3
 ```
 
-Restoring the constraint returns the suite to 16 `PASS` lines and exit code 0.
+Restoring the constraint returns the suite to 28 `PASS` lines and exit code 0.
 
 **A corrupted dependency.** `--broken` removes `category_code` from the functional
 dependency `order_no, seat_code -> category_code, paid_price`. That one missing
