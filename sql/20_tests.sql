@@ -66,7 +66,7 @@ END $$;
 DO $$ BEGIN
     DELETE FROM venue WHERE name = 'Test Sahne';
     RAISE EXCEPTION 'FAIL: a venue with a hall was deleted';
-EXCEPTION WHEN foreign_key_violation THEN
+EXCEPTION WHEN foreign_key_violation OR restrict_violation THEN
     RAISE NOTICE 'PASS  BR10 ON DELETE RESTRICT keeps a referenced venue';
 END $$;
 
