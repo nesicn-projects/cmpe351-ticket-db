@@ -42,6 +42,65 @@ INSERT INTO performance (event_id, hall_id, starts_at, ends_at)
     SELECT e.event_id, h.hall_id, '2026-06-01 20:00+03', '2026-06-01 22:00+03'
     FROM event e, hall h WHERE e.title = 'Test Konseri' AND h.name = 'Test Salon';
 
+-- -------------------------------------------- fixtures for the part 3 tables
+INSERT INTO section (hall_id, code, category_id)
+    SELECT h.hall_id, 'TBAL', c.category_id
+    FROM hall h, ticket_category c WHERE h.name = 'Test Salon' AND c.code = 'TVIP';
+INSERT INTO customer (full_name, email, city)
+    VALUES ('Test Müşteri', 'musteri@ladin.example', 'Izmir');
+INSERT INTO staff (full_name, job_title, venue_id, hired_on)
+    SELECT 'Test Gişeci', 'box office clerk', venue_id, DATE '2026-01-05'
+    FROM venue WHERE name = 'Test Sahne';
+INSERT INTO staff (full_name, job_title, venue_id, section_id, hired_on)
+    SELECT 'Test Yer Gösterici', 'usher', h.venue_id, s.section_id, DATE '2026-01-05'
+    FROM hall h, section s WHERE h.name = 'Test Salon' AND s.code = 'TPAR';
+INSERT INTO booking (performance_id, customer_id, clerk_staff_id, channel)
+    SELECT p.performance_id, c.customer_id, st.staff_id, 'BOX_OFFICE'
+    FROM performance p JOIN event e USING (event_id), customer c, staff st
+    WHERE e.title = 'Test Konseri' AND c.full_name = 'Test Müşteri'
+      AND st.full_name = 'Test Gişeci';
+INSERT INTO booking_line (booking_id, line_no, seat_id, unit_price)
+    SELECT b.booking_id, 1, s.seat_id, 750.00
+    FROM booking b JOIN customer c USING (customer_id),
+         seat s JOIN section sc USING (section_id)
+    WHERE c.full_name = 'Test Müşteri' AND sc.code = 'TPAR';
+INSERT INTO check_in (booking_id, line_no, door_staff_id, gate)
+    SELECT b.booking_id, 1, st.staff_id, 'A'
+    FROM booking b JOIN customer c USING (customer_id), staff st
+    WHERE c.full_name = 'Test Müşteri' AND st.full_name = 'Test Yer Gösterici';
+INSERT INTO promo_code (code, discount_pct, valid_from, valid_to, max_redemptions)
+    VALUES ('TEST10', 10.00, DATE '2026-01-01', DATE '2026-12-31', 5),
+           ('TEST20', 20.00, DATE '2026-01-01', DATE '2026-12-31', 5);
+INSERT INTO promo_redemption (promo_code_id, booking_id)
+    SELECT pc.promo_code_id, b.booking_id
+    FROM promo_code pc, booking b JOIN customer c USING (customer_id)
+    WHERE pc.code = 'TEST10' AND c.full_name = 'Test Müşteri';
+INSERT INTO seat_status (performance_id, seat_id, state, booking_id)
+    SELECT p.performance_id, s.seat_id, 'HELD', b.booking_id
+    FROM performance p JOIN event e USING (event_id),
+         booking b JOIN customer c USING (customer_id),
+         seat s JOIN section sc USING (section_id)
+    WHERE e.title = 'Test Konseri' AND c.full_name = 'Test Müşteri'
+      AND sc.code = 'TPAR';
+
+
+-- Every test below works on these rows and on no others, so the suite behaves
+-- the same on a bare schema and on the database that build.sh has filled with
+-- sample data. The temporary table disappears with the ROLLBACK.
+CREATE TEMP TABLE t AS
+SELECT (SELECT performance_id FROM performance p JOIN event e USING (event_id)
+          WHERE e.title = 'Test Konseri')                                  AS perf,
+       (SELECT booking_id FROM booking b JOIN customer c USING (customer_id)
+          WHERE c.full_name = 'Test Müşteri')                              AS bkg,
+       (SELECT seat_id FROM seat s JOIN section sc USING (section_id)
+          WHERE sc.code = 'TPAR')                                          AS seat,
+       (SELECT section_id FROM section WHERE code = 'TPAR')                AS par,
+       (SELECT section_id FROM section WHERE code = 'TBAL')                AS bal,
+       (SELECT category_id FROM ticket_category WHERE code = 'TVIP')       AS cat,
+       (SELECT customer_id FROM customer WHERE full_name = 'Test Müşteri') AS cust,
+       (SELECT staff_id FROM staff WHERE full_name = 'Test Gişeci')        AS clerk,
+       (SELECT staff_id FROM staff WHERE full_name = 'Test Yer Gösterici') AS usher;
+
 \echo ''
 \echo '=== negative tests: each statement below MUST be rejected ==='
 
@@ -172,8 +231,7 @@ DO $$
 DECLARE c text;
 BEGIN
     INSERT INTO price_list (performance_id, category_id, price)
-        SELECT p.performance_id, c.category_id, 0.00
-        FROM performance p, ticket_category c WHERE c.code = 'TVIP';
+        SELECT perf, cat, 0.00 FROM t;
     RAISE EXCEPTION 'FAIL: a free ticket was accepted';
 EXCEPTION WHEN check_violation THEN
     GET STACKED DIAGNOSTICS c = CONSTRAINT_NAME;
@@ -187,7 +245,7 @@ END $$;
 DO $$
 DECLARE c text;
 BEGIN
-    UPDATE performance SET seats_remaining = -1;
+    UPDATE performance SET seats_remaining = -1 WHERE performance_id = (SELECT perf FROM t);
     RAISE EXCEPTION 'FAIL: seats_remaining went negative';
 EXCEPTION WHEN check_violation THEN
     GET STACKED DIAGNOSTICS c = CONSTRAINT_NAME;
@@ -240,46 +298,12 @@ EXCEPTION WHEN check_violation THEN
     RAISE NOTICE 'PASS  organizer_email_ck     rejects a malformed address';
 END $$;
 
--- ------------------------------------------- fixtures for the tables of part 3
-INSERT INTO section (hall_id, code, category_id)
-    SELECT h.hall_id, 'TBAL', c.category_id
-    FROM hall h, ticket_category c WHERE h.name = 'Test Salon' AND c.code = 'TVIP';
-INSERT INTO customer (full_name, email, city)
-    VALUES ('Test Müşteri', 'musteri@ladin.example', 'Izmir');
-INSERT INTO staff (full_name, job_title, venue_id, hired_on)
-    SELECT 'Test Gişeci', 'box office clerk', venue_id, DATE '2026-01-05'
-    FROM venue WHERE name = 'Test Sahne';
-INSERT INTO staff (full_name, job_title, venue_id, section_id, hired_on)
-    SELECT 'Test Yer Gösterici', 'usher', h.venue_id, s.section_id, DATE '2026-01-05'
-    FROM hall h, section s WHERE h.name = 'Test Salon' AND s.code = 'TPAR';
-INSERT INTO booking (performance_id, customer_id, clerk_staff_id, channel)
-    SELECT p.performance_id, c.customer_id, st.staff_id, 'BOX_OFFICE'
-    FROM performance p, customer c, staff st
-    WHERE c.full_name = 'Test Müşteri' AND st.job_title = 'box office clerk';
-INSERT INTO booking_line (booking_id, line_no, seat_id, unit_price)
-    SELECT b.booking_id, 1, s.seat_id, 750.00
-    FROM booking b, seat s JOIN section sc USING (section_id)
-    WHERE sc.code = 'TPAR';
-INSERT INTO check_in (booking_id, line_no, door_staff_id, gate)
-    SELECT b.booking_id, 1, st.staff_id, 'A'
-    FROM booking b, staff st WHERE st.job_title = 'usher';
-INSERT INTO promo_code (code, discount_pct, valid_from, valid_to, max_redemptions)
-    VALUES ('TEST10', 10.00, DATE '2026-01-01', DATE '2026-12-31', 5),
-           ('TEST20', 20.00, DATE '2026-01-01', DATE '2026-12-31', 5);
-INSERT INTO promo_redemption (promo_code_id, booking_id)
-    SELECT pc.promo_code_id, b.booking_id FROM promo_code pc, booking b WHERE pc.code = 'TEST10';
-INSERT INTO seat_status (performance_id, seat_id, state, booking_id)
-    SELECT p.performance_id, s.seat_id, 'HELD', b.booking_id
-    FROM performance p, booking b, seat s JOIN section sc USING (section_id)
-    WHERE sc.code = 'TPAR';
-
 -- 14 -------------------------------------------------------------------
 DO $$
 DECLARE c text;
 BEGIN
     INSERT INTO booking (performance_id, customer_id, clerk_staff_id, channel)
-        SELECT p.performance_id, cu.customer_id, st.staff_id, 'ONLINE'
-        FROM performance p, customer cu, staff st WHERE st.job_title = 'box office clerk';
+        SELECT perf, cust, clerk, 'ONLINE' FROM t;
     RAISE EXCEPTION 'FAIL: an online sale was given a box-office clerk';
 EXCEPTION WHEN check_violation THEN
     GET STACKED DIAGNOSTICS c = CONSTRAINT_NAME;
@@ -294,7 +318,7 @@ DO $$
 DECLARE c text;
 BEGIN
     INSERT INTO booking_line (booking_id, line_no, seat_id, unit_price)
-        SELECT bl.booking_id, 2, bl.seat_id, 750.00 FROM booking_line bl;
+        SELECT bkg, 2, seat, 750.00 FROM t;
     RAISE EXCEPTION 'FAIL: one booking took the same seat twice';
 EXCEPTION WHEN unique_violation THEN
     GET STACKED DIAGNOSTICS c = CONSTRAINT_NAME;
@@ -309,7 +333,7 @@ DO $$
 DECLARE c text;
 BEGIN
     INSERT INTO seat_status (performance_id, seat_id, state, booking_id)
-        SELECT performance_id, seat_id, 'SOLD', booking_id FROM seat_status;
+        SELECT perf, seat, 'SOLD', bkg FROM t;
     RAISE EXCEPTION 'FAIL: one seat got two current statuses';
 EXCEPTION WHEN unique_violation THEN
     GET STACKED DIAGNOSTICS c = CONSTRAINT_NAME;
@@ -324,7 +348,7 @@ DO $$
 DECLARE c text;
 BEGIN
     INSERT INTO check_in (booking_id, line_no, door_staff_id, gate)
-        SELECT booking_id, line_no, door_staff_id, 'B' FROM check_in;
+        SELECT bkg, 1, usher, 'B' FROM t;
     RAISE EXCEPTION 'FAIL: the same ticket was checked in twice';
 EXCEPTION WHEN unique_violation THEN
     GET STACKED DIAGNOSTICS c = CONSTRAINT_NAME;
@@ -340,9 +364,7 @@ DECLARE c text;
 BEGIN
     -- the usher's own section is TPAR, so TBAL must be refused
     INSERT INTO usher_assignment (performance_id, section_id, usher_staff_id)
-        SELECT p.performance_id, sc.section_id, st.staff_id
-        FROM performance p, section sc, staff st
-        WHERE sc.code = 'TBAL' AND st.job_title = 'usher';
+        SELECT perf, bal, usher FROM t;
     RAISE EXCEPTION 'FAIL: an usher was assigned to a section that is not his';
 EXCEPTION WHEN foreign_key_violation THEN
     GET STACKED DIAGNOSTICS c = CONSTRAINT_NAME;
@@ -357,21 +379,21 @@ DO $$
 DECLARE c text;
 BEGIN
     INSERT INTO promo_redemption (promo_code_id, booking_id)
-        SELECT pc.promo_code_id, b.booking_id FROM promo_code pc, booking b WHERE pc.code = 'TEST20';
+        SELECT (SELECT promo_code_id FROM promo_code WHERE code = 'TEST20'), bkg FROM t;
     RAISE EXCEPTION 'FAIL: one booking used two promo codes';
 EXCEPTION WHEN unique_violation THEN
     GET STACKED DIAGNOSTICS c = CONSTRAINT_NAME;
-    IF c <> 'redemption_booking_uq' THEN
-        RAISE EXCEPTION 'FAIL: % fired instead of redemption_booking_uq', c;
+    IF c <> 'promo_redemption_pkey' THEN
+        RAISE EXCEPTION 'FAIL: % fired instead of promo_redemption_pkey', c;
     END IF;
-    RAISE NOTICE 'PASS  BR5 redemption_booking_uq  one promo code per booking';
+    RAISE NOTICE 'PASS  BR5 promo_redemption_pkey  one promo code per booking';
 END $$;
 
 -- 20 -------------------------------------------------------------------
 DO $$
 DECLARE c text;
 BEGIN
-    UPDATE staff SET supervisor_id = staff_id WHERE job_title = 'usher';
+    UPDATE staff SET supervisor_id = staff_id WHERE staff_id = (SELECT usher FROM t);
     RAISE EXCEPTION 'FAIL: a staff member became their own supervisor';
 EXCEPTION WHEN check_violation THEN
     GET STACKED DIAGNOSTICS c = CONSTRAINT_NAME;
@@ -385,7 +407,8 @@ END $$;
 DO $$
 DECLARE c text;
 BEGIN
-    UPDATE seat_status SET state = 'SOLD', booking_id = NULL;
+    UPDATE seat_status SET state = 'SOLD', booking_id = NULL
+     WHERE performance_id = (SELECT perf FROM t);
     RAISE EXCEPTION 'FAIL: a sold seat was left without a booking';
 EXCEPTION WHEN check_violation THEN
     GET STACKED DIAGNOSTICS c = CONSTRAINT_NAME;
@@ -400,7 +423,7 @@ DO $$
 DECLARE c text;
 BEGIN
     INSERT INTO seat_status_history (performance_id, seat_id, old_state, new_state)
-        SELECT performance_id, seat_id, 'HELD', 'HELD' FROM seat_status;
+        SELECT perf, seat, 'HELD', 'HELD' FROM t;
     RAISE EXCEPTION 'FAIL: a history row that changes nothing was accepted';
 EXCEPTION WHEN check_violation THEN
     GET STACKED DIAGNOSTICS c = CONSTRAINT_NAME;
@@ -433,8 +456,7 @@ DO $$
 DECLARE n int;
 BEGIN
     INSERT INTO price_list (performance_id, category_id, price)
-        SELECT p.performance_id, c.category_id, 750.00
-        FROM performance p, ticket_category c WHERE c.code = 'TVIP';
+        SELECT perf, cat, 750.00 FROM t;
     GET DIAGNOSTICS n = ROW_COUNT;
     IF n <> 1 THEN RAISE EXCEPTION 'FAIL: a valid price was rejected'; END IF;
     RAISE NOTICE 'PASS  a valid price list row is accepted';
@@ -465,8 +487,7 @@ DO $$
 DECLARE n int;
 BEGIN
     INSERT INTO usher_assignment (performance_id, section_id, usher_staff_id)
-        SELECT p.performance_id, st.section_id, st.staff_id
-        FROM performance p, staff st WHERE st.job_title = 'usher';
+        SELECT perf, par, usher FROM t;
     GET DIAGNOSTICS n = ROW_COUNT;
     IF n <> 1 THEN RAISE EXCEPTION 'FAIL: a valid usher assignment was rejected'; END IF;
     RAISE NOTICE 'PASS  an usher assigned to his own section is accepted';
@@ -477,12 +498,43 @@ DO $$
 DECLARE n int;
 BEGIN
     INSERT INTO payment (booking_id, method, amount)
-        SELECT booking_id, 'CARD', 910.00 FROM booking;
+        SELECT bkg, 'CARD', 910.00 FROM t;
     INSERT INTO refund (payment_id, amount, reason)
-        SELECT payment_id, 100.00, 'partial refund' FROM payment;
+        SELECT payment_id, 100.00, 'partial refund' FROM payment
+        WHERE booking_id = (SELECT bkg FROM t);
     GET DIAGNOSTICS n = ROW_COUNT;
     IF n <> 1 THEN RAISE EXCEPTION 'FAIL: a valid refund was rejected'; END IF;
     RAISE NOTICE 'PASS  a booking takes a payment and a partial refund';
+END $$;
+
+\echo ''
+\echo '=== view tests: v_organizer_directory is updatable WITH CHECK OPTION ==='
+
+-- 29 -------------------------------------------------------------------
+-- A WITH CHECK OPTION violation carries no constraint name, the same way a
+-- NOT NULL violation does not. Here the error class is specific enough on its
+-- own: 44000 with_check_option_violation can only come from this view.
+DO $$ BEGIN
+    -- 2025 is outside the view's WHERE, so the row would vanish from the view
+    UPDATE v_organizer_directory SET contract_year = 2025
+     WHERE name = 'Test Organizatör';
+    RAISE EXCEPTION 'FAIL: an update that leaves the view was accepted';
+EXCEPTION WHEN with_check_option_violation THEN
+    RAISE NOTICE 'PASS  WITH CHECK OPTION      an update may not push a row out of the view';
+END $$;
+
+-- 30 -------------------------------------------------------------------
+DO $$
+DECLARE n int;
+BEGIN
+    UPDATE v_organizer_directory SET email = 'yeni@ladin.example'
+     WHERE name = 'Test Organizatör';
+    GET DIAGNOSTICS n = ROW_COUNT;
+    IF n <> 1 THEN RAISE EXCEPTION 'FAIL: a valid update through the view was rejected'; END IF;
+    IF (SELECT commission_rate FROM organizer WHERE name = 'Test Organizatör') IS NULL THEN
+        RAISE EXCEPTION 'FAIL: the confidential column lost its value';
+    END IF;
+    RAISE NOTICE 'PASS  v_organizer_directory  a valid update goes through to the table';
 END $$;
 
 \echo ''

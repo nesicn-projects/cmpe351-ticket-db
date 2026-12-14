@@ -272,7 +272,7 @@ CREATE TABLE ticket.booking_line (
 
     PRIMARY KEY (booking_id, line_no),
     CONSTRAINT line_seat_uq  UNIQUE (booking_id, seat_id),  -- one seat once per booking
-    CONSTRAINT line_no_ck    CHECK (line_no BETWEEN 1 AND 20),
+    CONSTRAINT line_no_ck    CHECK (line_no > 0),
     CONSTRAINT line_price_ck CHECK (unit_price > 0)
 );
 
@@ -281,14 +281,14 @@ CREATE TABLE ticket.booking_line (
 -- BR5 counts redemptions as rows of this table, never as a counter column on
 -- promo_code. That is deliberate: the write-skew experiment of Part G needs
 -- two sessions to count rows that neither of them can see.
--- redemption_booking_uq is BR5's "a booking uses at most one promo code".
+-- The primary key is the booking, which is BR5's "a booking uses at most one
+-- promo code": a second code for the same booking has nowhere to go.
 CREATE TABLE ticket.promo_redemption (
     promo_code_id int NOT NULL REFERENCES ticket.promo_code ON DELETE RESTRICT ON UPDATE CASCADE,
     booking_id    int NOT NULL REFERENCES ticket.booking    ON DELETE CASCADE  ON UPDATE CASCADE,
     redeemed_at   timestamptz NOT NULL DEFAULT now(),
 
-    PRIMARY KEY (promo_code_id, booking_id),
-    CONSTRAINT redemption_booking_uq UNIQUE (booking_id)
+    PRIMARY KEY (booking_id)   -- BR5: one promo code per booking
 );
 
 

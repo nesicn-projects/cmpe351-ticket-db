@@ -26,8 +26,12 @@ docs/ER.pdf, docs/ER.svg   ER diagram v1, rendered
 docs/03_normalization.md   Part B — B1 mapping, B2 legacy export, B3 3NF-not-BCNF, B4 own tables
 docs/verify_fds.py         checks every normalization claim of Part B
 docs/verification.md       recorded output of the checks, with their exit codes
+build.sh                   rebuilds the whole database from empty
 sql/00_reset.sql           drops only this project's schema and roles
 sql/01_schema.sql          tables, domains, enums and constraints
+sql/04_views.sql           the five required views
+sql/06_seed.sql            sample data for the whole of 2026
+sql/10_queries.sql         the twenty queries of the scenario
 sql/20_tests.sql           negative and positive tests for the constraints
 perf/                      (final) performance data generator
 concurrency/               (final) the four concurrency experiments
@@ -35,20 +39,56 @@ concurrency/               (final) the four concurrency experiments
  
 ## Milestones
  
-| Tag | Due | Contents |
-|---|---|---|
-| `m1` | 29 Nov 2026 | Requirements document, ER diagram v1, Part B2 and B3 |
-| `m2` | 13 Dec 2026 | Schema with all constraints, sample data, `build.sh`, queries 1–20, views |
-| `v1.0` | 27 Dec 2026 | Functions, procedures, triggers, indexes, concurrency, security, tests, report, video |
+The fixed milestone dates were removed from the assignment on 1 December 2026;
+each entry is submitted when it is ready, up to the end of the term.
+
+| Tag | Contents |
+|---|---|
+| `m1` | Requirements document, ER diagram v1, Part B2 and B3 |
+| `m2` | Schema with all constraints, sample data, `build.sh`, queries 1–20, views |
+| `v1.0` | Functions, procedures, triggers, indexes, concurrency, security, tests, report, video |
  
 ## Building the database
- 
-Not available yet — `build.sh` arrives with `m2`. It will create everything in an
-empty database with:
- 
+
+`build.sh` creates everything in an empty database, every file with
+`psql -v ON_ERROR_STOP=1`, so the first error stops the build. It skips the
+files of the final submission until they exist, and runs `ANALYZE` at the end.
+A full rebuild takes about a second; the performance data of Part F is a
+separate script and is not part of it.
+
 ```bash
-./build.sh                 # psql -v ON_ERROR_STOP=1 …
+createdb ticketdb
+./build.sh ticketdb
 ```
+
+`psql` is not on PATH in `cmd` on Windows, so from Git Bash give its location:
+
+```bash
+PSQL="/c/Program Files/PostgreSQL/18/bin/psql.exe" ./build.sh ticketdb
+```
+
+## The sample data
+
+`sql/06_seed.sql` fills the database with a full year of 2026: 6 venues in 5
+cities, 12 halls, 2,540 seats, 40 events over 120 performances, 300 customers,
+53 staff, 411 bookings with 1,344 tickets, payments, refunds, promo codes,
+check-ins and the complete seat-status history — 24,216 seat statuses and
+26,936 history rows.
+
+It never calls `random()`: every value comes from `generate_series` and plain
+arithmetic, so two builds produce exactly the same rows. That is why the
+expected row count written above each query in `sql/10_queries.sql` can be
+relied on.
+
+## Running the queries
+
+```bash
+psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/10_queries.sql
+```
+
+Each of the twenty queries is one `SELECT`, with a comment giving the business
+question and the number of rows it returns on this data. Query 8 is the
+consistency check of BR9 and must return no rows at all.
  
 ## Rendering the ER diagram
  
@@ -82,10 +122,15 @@ test raises an exception and `psql` stops with a non-zero exit code, so a missin
 constraint cannot pass unnoticed. Everything runs in one transaction that is
 rolled back, so the script changes nothing and can be re-run.
 
+Each negative test also reads the constraint that actually fired, with
+`GET STACKED DIAGNOSTICS c = CONSTRAINT_NAME`, and fails unless it is the one
+the test is about — so a mistake in the test's own setup cannot pass it. The
+tests find their own rows first and work only on those, which means they give
+the same result on a bare schema and on the database `build.sh` has filled.
+
 ```bash
-createdb ticketdb
-psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/00_reset.sql -f sql/01_schema.sql
-psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/20_tests.sql   # expected: all PASS, exit code 0
+./build.sh ticketdb
+psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/20_tests.sql   # expected: 30 PASS, exit code 0
 ```
 
 | Command | Expected exit code |
@@ -97,7 +142,8 @@ psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/20_tests.sql   # expected: all PASS, 
 | `python3 docs/verify_fds.py --self-test` | `0` |
 
 `docs/verification.md` holds the recorded output of all of these, including a run
-with `venue_city_ck` dropped, which fails at test 1 and exits with code 3.
+with `venue_city_ck` dropped, which fails at test 1 and exits with code 3, and a
+run where a wrong test fixture makes a different constraint fire.
 
 ## AI tools
  
