@@ -17,7 +17,7 @@ From an empty database:
 ```bash
 createdb ticketdb
 ./build.sh ticketdb                                                  # 0
-psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/20_tests.sql ; echo $?    # 0, 30 PASS lines
+psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/20_tests.sql ; echo $?    # 0, 47 PASS lines
 psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/10_queries.sql ; echo $?  # 0
 python3 docs/verify_fds.py ; echo $?                                 # 0
 python3 docs/verify_fds.py --broken ; echo $?                        # 1
@@ -37,7 +37,7 @@ separate script and is not part of this timing.
 The tests run against the built database, not against a bare schema: they
 create their own rows, work only on those, and roll everything back at the end,
 so the database is unchanged and the suite can be run again at once. Running it
-on a schema with no sample data gives the same 30 `PASS` lines.
+on a schema with no sample data gives the same 47 `PASS` lines.
 
 ## The build is reproducible
 
@@ -65,7 +65,7 @@ ERROR:  FAIL: a city outside the six was accepted
 exit code 3
 ```
 
-Restoring the constraint returns the suite to 30 `PASS` lines and exit code 0.
+Restoring the constraint returns the suite to 47 `PASS` lines and exit code 0.
 
 **A wrong setup error.** Catching the error class alone is not enough: a mistake
 in a test's own fixture can raise the same class from a different constraint,
@@ -99,6 +99,70 @@ error class instead: a `NOT NULL` violation (`23502`) and a `WITH CHECK OPTION`
 violation (`44000`, test 29). In both cases the class is specific enough on its
 own.
 
+**An empty result is not a passed test.** A query that may legitimately come
+back empty has to be checked on two data sets: one where nothing matches, and
+one where exactly one row does, so that the key it returns can be compared with
+the key that was broken on purpose. Otherwise a query that returns nothing
+because it is wrong is indistinguishable from one that returns nothing because
+the data is clean. Tests 40 to 43 do this for the two queries that can be
+empty — query 8 (the BR9 consistency check) and query 14 (the relational
+division). The data sets are the tests' own rows, so they are the same whether
+the database has been seeded or not.
+
+Three deliberately broken versions show that each data set catches a different
+fault:
+
+| Fault introduced | Which test catches it |
+|---|---|
+| the promo discount dropped from query 8's formula | the **empty-set** test: `query 8 found 83 disagreeing bookings on correct data`, exit 3 |
+| `WHERE false` — query 8 can never match anything | only the **single-match** test: `one broken booking produced 0 rows, not 1`, exit 3. The empty-set test passes it, wrongly. |
+| query 14 written as "covers **any** section" instead of every section | only the **partial-match** test: `1 usher(s) counted as covering a hall they only half cover`, exit 3 |
+
+The second row is the point of the whole section: on clean data, a query that is
+broken that way looks exactly like a correct one, and only a data set with a
+known single match tells them apart.
+
+The third row is why there are three data sets and not two. The cinema hall used
+for the single-match case has one section, so there "every section" and "any
+section" mean the same thing; the wrong query passes. Test 44 runs the same
+division on a hall with two sections where the usher covers one of them, and
+that is what separates them.
+
+**One change, three effects, checked together.** Tests 45 and 46 take a booking
+with two tickets, built the way the system builds one (seats only through
+history rows, lines with no price, totals from the triggers), and then change
+one of the two lines: the price list moves from 500.00 to 650.00, and one
+ticket is released. The test then checks the three results at once:
+
+| What | Expected after the change |
+|---|---|
+| the total | `612.00` — one ticket at the **500.00 it was bought for** (BR4), plus fee and VAT |
+| the released seat | `AVAILABLE`, no booking; `seats_remaining` back up by one |
+| the other seat | still `SOLD` to the same booking |
+| the audit log | exactly **one** new row, the price change, `500.00 -> 650.00`; nothing for the release, which BR11 does not cover |
+
+The first time it ran, it failed:
+
+```
+PASS  two-line booking      both seats SOLD, lines priced, total 1224.00
+ERROR:  FAIL: after one line left, the total is 1224.00 instead of 612.00
+exit code 3
+```
+
+The total trigger fired on `INSERT` and `UPDATE` of a line but not on `DELETE`,
+so a booking that lost a ticket went on charging for both. Taking back a promo
+code had the same gap. The fix moved BR9's formula into one function,
+`booking_total()` in `sql/02_functions.sql`, and gave the total five triggers
+that all call it: a line added, changed or removed, and a promo code redeemed
+or removed. Test 47 covers the promo removal. After the fix the suite returns
+to 47 `PASS` lines, and the sample data comes out byte-for-byte the same as
+before (411 bookings, total 2 252 301.13), which shows the function computes
+exactly what the old trigger did.
+
+Query 8 deliberately keeps its own copy of the formula rather than calling
+`booking_total()`: if the function were wrong, the stored totals and the check
+would be wrong in the same way and the check would see nothing.
+
 **A consistency check inside the data.** Query 8 of `sql/10_queries.sql`
 recomputes every booking's total from its lines, its promo discount, the 10.00
 TRY service fee and 20 % VAT, and returns the bookings where the stored total
@@ -127,3 +191,15 @@ Checked after every build:
 | BR5 — redemptions within the period and under the maximum | the promo code is chosen by the month of the booking |
 | at least 3 performances ≥ 90 % sold | three cinema screenings sell 148 of their 160 seats |
 | all activity inside 2026 | holds are never dated before 2 January 2026 |
+
+Since the triggers arrived, the seed no longer sets any of this itself. It
+inserts the seat map as `seat_status_history` rows and the booking lines with
+no price at all; the triggers of `sql/03_triggers.sql` derive `seat_status`,
+`performance.seats_remaining`, the ticket price and the booking total from
+them. Building the sample data is therefore also a 27,000-row test of those
+triggers, and query 8 stays a genuinely independent check instead of repeating
+the seed's own arithmetic.
+
+A trigger refuses with `RAISE EXCEPTION`, which carries no constraint name, so
+tests 31 to 39 check the message text instead, and re-raise the test's own
+`FAIL` first so that it cannot be swallowed by the same handler.

@@ -156,7 +156,10 @@ ORDER BY e.event_id;
 -- Q8 -------------------------------------------------------------------
 -- Consistency check for BR9: the stored total of a booking must equal its
 -- lines, minus the promo discount, plus 10.00 TRY per ticket, plus 20 % VAT.
--- This query must return no row at all.
+-- This query must return no row at all. Tests 40 and 41 check it both ways:
+-- empty on clean data, and exactly the one broken booking when one is broken.
+-- It writes the formula out instead of calling booking_total(), so that a
+-- mistake in that function cannot hide itself on both sides of the comparison.
 -- rows: 0 - this check must find nothing
 SELECT b.booking_id,
        b.total_amount AS stored_total,
@@ -280,7 +283,11 @@ ORDER BY e.event_kind, 2;
 -- Q14 ------------------------------------------------------------------
 -- Relational division: ushers who have covered every single section of a
 -- hall. Written as "there is no section of this hall that this usher has not
--- been assigned to".
+-- been assigned to". Note the edge of that wording: a hall with no sections at
+-- all would match every usher, because there is no section to fail on. No hall
+-- in this database is sectionless, so it never happens here.
+-- Tests 42 to 44 run this query on a one-row, an empty and a half-covered
+-- data set.
 -- rows: 2
 SELECT h.hall_id,
        h.name AS hall,

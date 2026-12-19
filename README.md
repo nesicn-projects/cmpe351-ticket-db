@@ -29,6 +29,8 @@ docs/verification.md       recorded output of the checks, with their exit codes
 build.sh                   rebuilds the whole database from empty
 sql/00_reset.sql           drops only this project's schema and roles
 sql/01_schema.sql          tables, domains, enums and constraints
+sql/02_functions.sql       booking_total() so far; the other functions and the procedures follow
+sql/03_triggers.sql        the triggers of BR1, BR3, BR4/BR9 and BR11
 sql/04_views.sql           the five required views
 sql/06_seed.sql            sample data for the whole of 2026
 sql/10_queries.sql         the twenty queries of the scenario
@@ -74,6 +76,11 @@ cities, 12 halls, 2,540 seats, 40 events over 120 performances, 300 customers,
 53 staff, 411 bookings with 1,344 tickets, payments, refunds, promo codes,
 check-ins and the complete seat-status history — 24,216 seat statuses and
 26,936 history rows.
+
+The seed inserts only the facts: the seat map goes in as history rows and the
+booking lines go in without a price. The triggers derive the current seat
+status, `seats_remaining`, the ticket price and the booking total, so loading
+the sample data exercises them on 27,000 rows.
 
 It never calls `random()`: every value comes from `generate_series` and plain
 arithmetic, so two builds produce exactly the same rows. That is why the
@@ -130,7 +137,7 @@ the same result on a bare schema and on the database `build.sh` has filled.
 
 ```bash
 ./build.sh ticketdb
-psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/20_tests.sql   # expected: 30 PASS, exit code 0
+psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/20_tests.sql   # expected: 47 PASS, exit code 0
 ```
 
 | Command | Expected exit code |

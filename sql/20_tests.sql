@@ -46,6 +46,15 @@ INSERT INTO performance (event_id, hall_id, starts_at, ends_at)
 INSERT INTO section (hall_id, code, category_id)
     SELECT h.hall_id, 'TBAL', c.category_id
     FROM hall h, ticket_category c WHERE h.name = 'Test Salon' AND c.code = 'TVIP';
+INSERT INTO seat (section_id, row_label, seat_number)
+    SELECT section_id, 'B', 1 FROM section WHERE code = 'TBAL';
+-- a cinema hall with a single section, its own usher and one performance:
+-- the smallest case in which an usher covers a whole hall (tests 42 and 43)
+INSERT INTO hall (venue_id, name)
+    SELECT venue_id, 'Test Sinema' FROM venue WHERE name = 'Test Sahne';
+INSERT INTO section (hall_id, code, category_id)
+    SELECT h.hall_id, 'TSCR', c.category_id
+    FROM hall h, ticket_category c WHERE h.name = 'Test Sinema' AND c.code = 'TVIP';
 INSERT INTO customer (full_name, email, city)
     VALUES ('Test Müşteri', 'musteri@ladin.example', 'Izmir');
 INSERT INTO staff (full_name, job_title, venue_id, hired_on)
@@ -54,11 +63,23 @@ INSERT INTO staff (full_name, job_title, venue_id, hired_on)
 INSERT INTO staff (full_name, job_title, venue_id, section_id, hired_on)
     SELECT 'Test Yer Gösterici', 'usher', h.venue_id, s.section_id, DATE '2026-01-05'
     FROM hall h, section s WHERE h.name = 'Test Salon' AND s.code = 'TPAR';
+INSERT INTO staff (full_name, job_title, venue_id, section_id, hired_on)
+    SELECT 'Test Sinema Görevlisi', 'usher', h.venue_id, s.section_id, DATE '2026-01-05'
+    FROM hall h JOIN section s ON s.hall_id = h.hall_id WHERE h.name = 'Test Sinema';
+INSERT INTO performance (event_id, hall_id, starts_at, ends_at)
+    SELECT e.event_id, h.hall_id, '2026-07-01 18:00+03', '2026-07-01 20:00+03'
+    FROM event e, hall h WHERE e.title = 'Test Konseri' AND h.name = 'Test Sinema';
+INSERT INTO usher_assignment (performance_id, section_id, usher_staff_id)
+    SELECT p.performance_id, s.section_id, st.staff_id
+    FROM performance p JOIN hall h ON h.hall_id = p.hall_id
+         JOIN section s ON s.hall_id = h.hall_id
+         JOIN staff st ON st.section_id = s.section_id
+    WHERE h.name = 'Test Sinema';
 INSERT INTO booking (performance_id, customer_id, clerk_staff_id, channel)
     SELECT p.performance_id, c.customer_id, st.staff_id, 'BOX_OFFICE'
-    FROM performance p JOIN event e USING (event_id), customer c, staff st
-    WHERE e.title = 'Test Konseri' AND c.full_name = 'Test Müşteri'
-      AND st.full_name = 'Test Gişeci';
+    FROM performance p JOIN event e USING (event_id), hall h2, customer c, staff st
+    WHERE e.title = 'Test Konseri' AND h2.name = 'Test Salon' AND p.hall_id = h2.hall_id
+      AND c.full_name = 'Test Müşteri' AND st.full_name = 'Test Gişeci';
 INSERT INTO booking_line (booking_id, line_no, seat_id, unit_price)
     SELECT b.booking_id, 1, s.seat_id, 750.00
     FROM booking b JOIN customer c USING (customer_id),
@@ -77,19 +98,20 @@ INSERT INTO promo_redemption (promo_code_id, booking_id)
     WHERE pc.code = 'TEST10' AND c.full_name = 'Test Müşteri';
 INSERT INTO seat_status (performance_id, seat_id, state, booking_id)
     SELECT p.performance_id, s.seat_id, 'HELD', b.booking_id
-    FROM performance p JOIN event e USING (event_id),
+    FROM performance p JOIN event e USING (event_id), hall h2,
          booking b JOIN customer c USING (customer_id),
          seat s JOIN section sc USING (section_id)
-    WHERE e.title = 'Test Konseri' AND c.full_name = 'Test Müşteri'
-      AND sc.code = 'TPAR';
+    WHERE e.title = 'Test Konseri' AND h2.name = 'Test Salon' AND p.hall_id = h2.hall_id
+      AND c.full_name = 'Test Müşteri' AND sc.code = 'TPAR';
 
 
 -- Every test below works on these rows and on no others, so the suite behaves
 -- the same on a bare schema and on the database that build.sh has filled with
 -- sample data. The temporary table disappears with the ROLLBACK.
 CREATE TEMP TABLE t AS
-SELECT (SELECT performance_id FROM performance p JOIN event e USING (event_id)
-          WHERE e.title = 'Test Konseri')                                  AS perf,
+SELECT (SELECT p.performance_id FROM performance p JOIN event e USING (event_id)
+          JOIN hall h ON h.hall_id = p.hall_id
+          WHERE e.title = 'Test Konseri' AND h.name = 'Test Salon')        AS perf,
        (SELECT booking_id FROM booking b JOIN customer c USING (customer_id)
           WHERE c.full_name = 'Test Müşteri')                              AS bkg,
        (SELECT seat_id FROM seat s JOIN section sc USING (section_id)
@@ -99,7 +121,14 @@ SELECT (SELECT performance_id FROM performance p JOIN event e USING (event_id)
        (SELECT category_id FROM ticket_category WHERE code = 'TVIP')       AS cat,
        (SELECT customer_id FROM customer WHERE full_name = 'Test Müşteri') AS cust,
        (SELECT staff_id FROM staff WHERE full_name = 'Test Gişeci')        AS clerk,
-       (SELECT staff_id FROM staff WHERE full_name = 'Test Yer Gösterici') AS usher;
+       (SELECT staff_id FROM staff WHERE full_name = 'Test Yer Gösterici') AS usher,
+       (SELECT seat_id FROM seat s JOIN section sc USING (section_id)
+          WHERE sc.code = 'TBAL')                                          AS seat2,
+       (SELECT hall_id FROM hall WHERE name = 'Test Salon')                AS hall,
+       (SELECT hall_id FROM hall WHERE name = 'Test Sinema')               AS cinema,
+       (SELECT p.performance_id FROM performance p JOIN hall h ON h.hall_id = p.hall_id
+          WHERE h.name = 'Test Sinema')                                    AS cperf,
+       (SELECT staff_id FROM staff WHERE full_name = 'Test Sinema Görevlisi') AS cinema_usher;
 
 \echo ''
 \echo '=== negative tests: each statement below MUST be rejected ==='
@@ -535,6 +564,433 @@ BEGIN
         RAISE EXCEPTION 'FAIL: the confidential column lost its value';
     END IF;
     RAISE NOTICE 'PASS  v_organizer_directory  a valid update goes through to the table';
+END $$;
+
+\echo ''
+\echo '=== trigger tests ==='
+
+-- A trigger reports its refusal with RAISE EXCEPTION, which carries no
+-- constraint name, so these tests check the message instead. The first line of
+-- each handler re-raises the test's own FAIL, which would otherwise be caught
+-- here as well, because that is raised the same way.
+
+-- 31 -------------------------------------------------------------------
+DO $$
+DECLARE m text;
+BEGIN
+    -- the seat is free, and a free seat cannot be sold without being held first
+    INSERT INTO seat_status_history (performance_id, seat_id, old_state, new_state)
+        SELECT perf, seat2, NULL, 'SOLD' FROM t;
+    RAISE EXCEPTION 'FAIL: a seat was created straight as SOLD';
+EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS m = MESSAGE_TEXT;
+    IF m LIKE 'FAIL:%' THEN RAISE; END IF;
+    IF m NOT LIKE '%must start as AVAILABLE%' THEN
+        RAISE EXCEPTION 'FAIL: wrong error from the seat history trigger: %', m;
+    END IF;
+    RAISE NOTICE 'PASS  BR1 seat history      a seat map starts every seat AVAILABLE';
+END $$;
+
+-- 32 -------------------------------------------------------------------
+DO $$
+DECLARE n int; r int;
+BEGIN
+    SELECT seats_remaining INTO r FROM performance WHERE performance_id = (SELECT perf FROM t);
+    INSERT INTO seat_status_history (performance_id, seat_id, old_state, new_state)
+        SELECT perf, seat2, NULL, 'AVAILABLE' FROM t;
+    SELECT count(*) INTO n FROM seat_status
+     WHERE performance_id = (SELECT perf FROM t) AND seat_id = (SELECT seat2 FROM t)
+       AND state = 'AVAILABLE';
+    IF n <> 1 THEN RAISE EXCEPTION 'FAIL: the trigger did not create the seat_status row'; END IF;
+    IF (SELECT seats_remaining FROM performance WHERE performance_id = (SELECT perf FROM t)) <> r + 1 THEN
+        RAISE EXCEPTION 'FAIL: seats_remaining did not follow the history';
+    END IF;
+    RAISE NOTICE 'PASS  BR6 seat history      one history row builds the status and the counter';
+END $$;
+
+-- 33 -------------------------------------------------------------------
+DO $$
+DECLARE m text;
+BEGIN
+    -- the seat is AVAILABLE now, so a history row claiming it was SOLD is a lie
+    INSERT INTO seat_status_history (performance_id, seat_id, old_state, new_state)
+        SELECT perf, seat2, 'SOLD', 'AVAILABLE' FROM t;
+    RAISE EXCEPTION 'FAIL: a history row with the wrong old state was accepted';
+EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS m = MESSAGE_TEXT;
+    IF m LIKE 'FAIL:%' THEN RAISE; END IF;
+    IF m NOT LIKE '%not SOLD as the history row claims%' THEN
+        RAISE EXCEPTION 'FAIL: wrong error from the seat history trigger: %', m;
+    END IF;
+    RAISE NOTICE 'PASS  BR6 seat history      the history cannot contradict the seat map';
+END $$;
+
+-- 34 -------------------------------------------------------------------
+DO $$
+DECLARE m text;
+BEGIN
+    INSERT INTO seat_status_history (performance_id, seat_id, old_state, new_state)
+        SELECT perf, seat2, 'AVAILABLE', 'SOLD' FROM t;
+    RAISE EXCEPTION 'FAIL: a seat went from AVAILABLE straight to SOLD';
+EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS m = MESSAGE_TEXT;
+    IF m LIKE 'FAIL:%' THEN RAISE; END IF;
+    IF m NOT LIKE '%cannot go from AVAILABLE to SOLD%' THEN
+        RAISE EXCEPTION 'FAIL: wrong error from the seat history trigger: %', m;
+    END IF;
+    RAISE NOTICE 'PASS  BR1 seat history      a seat is held before it is sold';
+END $$;
+
+-- 35 -------------------------------------------------------------------
+DO $$
+DECLARE m text;
+BEGIN
+    -- the fixture booking is still HELD, so CHECKED_IN is two steps away
+    UPDATE booking SET status = 'CHECKED_IN' WHERE booking_id = (SELECT bkg FROM t);
+    RAISE EXCEPTION 'FAIL: a held booking jumped straight to CHECKED_IN';
+EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS m = MESSAGE_TEXT;
+    IF m LIKE 'FAIL:%' THEN RAISE; END IF;
+    IF m NOT LIKE '%cannot go from HELD to CHECKED_IN%' THEN
+        RAISE EXCEPTION 'FAIL: wrong error from the booking status trigger: %', m;
+    END IF;
+    RAISE NOTICE 'PASS  BR3 booking status    a booking is confirmed before it is checked in';
+END $$;
+
+-- 36 -------------------------------------------------------------------
+DO $$
+DECLARE c timestamptz;
+BEGIN
+    UPDATE booking SET status = 'CONFIRMED' WHERE booking_id = (SELECT bkg FROM t);
+    SELECT confirmed_at INTO c FROM booking WHERE booking_id = (SELECT bkg FROM t);
+    IF c IS NULL THEN RAISE EXCEPTION 'FAIL: confirmed_at was not filled in'; END IF;
+    RAISE NOTICE 'PASS  BR3 booking status    HELD to CONFIRMED is allowed and stamps the time';
+END $$;
+
+-- 37 -------------------------------------------------------------------
+DO $$
+DECLARE p ticket.money_try; total ticket.money_try;
+BEGIN
+    -- no price is given, so the trigger must take it from the price list
+    INSERT INTO booking_line (booking_id, line_no, seat_id)
+        SELECT bkg, 3, seat2 FROM t;
+    SELECT unit_price INTO p FROM booking_line
+     WHERE booking_id = (SELECT bkg FROM t) AND line_no = 3;
+    IF p <> 750.00 THEN
+        RAISE EXCEPTION 'FAIL: the line was priced % instead of the list price 750.00', p;
+    END IF;
+    SELECT total_amount INTO total FROM booking WHERE booking_id = (SELECT bkg FROM t);
+    -- two tickets at 750.00, less the 10 % of TEST10, plus 10.00 fee each,
+    -- plus 20 % VAT: (1500 - 150 + 20) * 1.20 = 1644.00
+    IF total <> 1644.00 THEN
+        RAISE EXCEPTION 'FAIL: the booking total came out as % instead of 1644.00', total;
+    END IF;
+    RAISE NOTICE 'PASS  BR4 BR9 booking line  the trigger prices the line and totals the booking';
+END $$;
+
+-- 38 -------------------------------------------------------------------
+DO $$
+DECLARE n int; v jsonb;
+BEGIN
+    UPDATE price_list SET price = 900.00
+     WHERE performance_id = (SELECT perf FROM t) AND category_id = (SELECT cat FROM t);
+    SELECT count(*) INTO n FROM audit_log WHERE table_name = 'price_list';
+    IF n <> 1 THEN RAISE EXCEPTION 'FAIL: the price change was not audited'; END IF;
+    SELECT new_value INTO v FROM audit_log WHERE table_name = 'price_list';
+    IF v ->> 'price' <> '900.00' THEN
+        RAISE EXCEPTION 'FAIL: the audit row recorded % as the new price', v ->> 'price';
+    END IF;
+    RAISE NOTICE 'PASS  BR11 audit trigger    a price change is written to the audit log';
+END $$;
+
+-- 39 -------------------------------------------------------------------
+DO $$
+DECLARE v jsonb;
+BEGIN
+    UPDATE organizer SET commission_rate = 12.50 WHERE name = 'Test Organizatör';
+    SELECT old_value INTO v FROM audit_log WHERE table_name = 'organizer';
+    IF v IS NULL THEN RAISE EXCEPTION 'FAIL: the contract change was not audited'; END IF;
+    IF v ->> 'commission_rate' <> '10.00' THEN
+        RAISE EXCEPTION 'FAIL: the audit row recorded % as the old rate', v ->> 'commission_rate';
+    END IF;
+    RAISE NOTICE 'PASS  BR11 audit trigger    a contract change keeps the old value';
+END $$;
+
+\echo ''
+\echo '=== query result tests: empty and single-match data sets ==='
+
+-- A query that is allowed to come back empty needs checking twice: once on
+-- data where nothing matches, and once on data where exactly one row does, so
+-- that the key it returns is the right one. A query that returns nothing
+-- because it is broken looks exactly like a query that returns nothing because
+-- the data is clean, and only the second data set tells them apart.
+--
+-- The two queries below are copied from sql/10_queries.sql; if one is changed
+-- there, change it here too.
+
+-- 40 -------------------------------------------------------------------
+DO $$
+DECLARE n int;
+BEGIN
+    -- query 8 on correct data: the empty set
+    SELECT count(*) INTO n FROM (
+        SELECT b.booking_id
+        FROM booking b
+        JOIN (SELECT booking_id, count(*) AS tickets, sum(unit_price) AS net
+              FROM booking_line GROUP BY booking_id) l USING (booking_id)
+        LEFT JOIN promo_redemption r USING (booking_id)
+        LEFT JOIN promo_code pc      USING (promo_code_id)
+        WHERE b.total_amount <> round(round(l.net
+                        - round(l.net * coalesce(pc.discount_pct, 0) / 100, 2)
+                        + 10.00 * l.tickets, 2) * 1.20, 2)
+    ) q;
+    IF n <> 0 THEN
+        RAISE EXCEPTION 'FAIL: query 8 found % disagreeing bookings on correct data', n;
+    END IF;
+    RAISE NOTICE 'PASS  query 8 empty set     clean data makes the consistency check find nothing';
+END $$;
+
+-- 41 -------------------------------------------------------------------
+DO $$
+DECLARE target int; n int; k int; stored ticket.money_try;
+BEGIN
+    SELECT bkg INTO target FROM t;
+    -- break exactly one booking by one kuruş
+    UPDATE booking SET total_amount = total_amount + 0.01 WHERE booking_id = target;
+
+    SELECT count(*), min(booking_id), min(stored_total) INTO n, k, stored FROM (
+        SELECT b.booking_id,
+               b.total_amount AS stored_total
+        FROM booking b
+        JOIN (SELECT booking_id, count(*) AS tickets, sum(unit_price) AS net
+              FROM booking_line GROUP BY booking_id) l USING (booking_id)
+        LEFT JOIN promo_redemption r USING (booking_id)
+        LEFT JOIN promo_code pc      USING (promo_code_id)
+        WHERE b.total_amount <> round(round(l.net
+                        - round(l.net * coalesce(pc.discount_pct, 0) / 100, 2)
+                        + 10.00 * l.tickets, 2) * 1.20, 2)
+    ) q;
+
+    IF n <> 1 THEN
+        RAISE EXCEPTION 'FAIL: one broken booking produced % rows, not 1', n;
+    END IF;
+    IF k <> target THEN
+        RAISE EXCEPTION 'FAIL: query 8 returned booking % instead of %', k, target;
+    END IF;
+    IF stored <> 1644.01 THEN
+        RAISE EXCEPTION 'FAIL: the row carries % as the stored total, not 1644.01', stored;
+    END IF;
+
+    UPDATE booking SET total_amount = total_amount - 0.01 WHERE booking_id = target;
+    RAISE NOTICE 'PASS  query 8 single match  the one broken booking comes back by its own key';
+END $$;
+
+-- 42 -------------------------------------------------------------------
+DO $$
+DECLARE n int; kh int; ks int;
+BEGIN
+    -- The test's cinema hall has one section and one usher, who is assigned to
+    -- it: the smallest data set in which the division has exactly one answer.
+    SELECT count(*), min(hall_id), min(staff_id) INTO n, kh, ks FROM (
+        SELECT h.hall_id, s.staff_id
+        FROM hall h CROSS JOIN staff s
+        WHERE h.hall_id = (SELECT cinema FROM t)
+          AND s.job_title = 'usher'
+          AND NOT EXISTS (
+              SELECT 1 FROM section sc
+              WHERE sc.hall_id = h.hall_id
+                AND NOT EXISTS (SELECT 1 FROM usher_assignment ua
+                                WHERE ua.section_id = sc.section_id
+                                  AND ua.usher_staff_id = s.staff_id))
+    ) q;
+
+    IF n <> 1 THEN
+        RAISE EXCEPTION 'FAIL: the division returned % rows, not 1', n;
+    END IF;
+    IF kh <> (SELECT cinema FROM t) OR ks <> (SELECT cinema_usher FROM t) THEN
+        RAISE EXCEPTION 'FAIL: the division returned hall %, usher % instead of hall %, usher %',
+            kh, ks, (SELECT cinema FROM t), (SELECT cinema_usher FROM t);
+    END IF;
+    RAISE NOTICE 'PASS  query 14 single match the one usher who covers a whole hall, by key';
+END $$;
+
+-- 43 -------------------------------------------------------------------
+DO $$
+DECLARE n int;
+BEGIN
+    -- take that one assignment away and the same query must find nobody
+    DELETE FROM usher_assignment ua
+    USING section sc
+    WHERE sc.section_id = ua.section_id AND sc.hall_id = (SELECT cinema FROM t);
+
+    SELECT count(*) INTO n FROM (
+        SELECT h.hall_id, s.staff_id
+        FROM hall h CROSS JOIN staff s
+        WHERE h.hall_id = (SELECT cinema FROM t)
+          AND s.job_title = 'usher'
+          AND NOT EXISTS (
+              SELECT 1 FROM section sc
+              WHERE sc.hall_id = h.hall_id
+                AND NOT EXISTS (SELECT 1 FROM usher_assignment ua
+                                WHERE ua.section_id = sc.section_id
+                                  AND ua.usher_staff_id = s.staff_id))
+    ) q;
+
+    IF n <> 0 THEN
+        RAISE EXCEPTION 'FAIL: the division still returned % rows with no assignment left', n;
+    END IF;
+    RAISE NOTICE 'PASS  query 14 empty set    no assignment, no usher covers the hall';
+END $$;
+
+-- 44 -------------------------------------------------------------------
+DO $$
+DECLARE n int;
+BEGIN
+    -- The third data set, and the one that makes the division a real test:
+    -- 'Test Salon' has two sections and the test usher was assigned to one of
+    -- them in test 27. Covering some of a hall is not covering the hall, so
+    -- this must stay empty. Without this case the query could be written as
+    -- "covers any section of the hall" and the other two tests would not
+    -- notice, because the cinema hall has only one section.
+    SELECT count(*) INTO n FROM (
+        SELECT h.hall_id, s.staff_id
+        FROM hall h CROSS JOIN staff s
+        WHERE h.hall_id = (SELECT hall FROM t)
+          AND s.job_title = 'usher'
+          AND NOT EXISTS (
+              SELECT 1 FROM section sc
+              WHERE sc.hall_id = h.hall_id
+                AND NOT EXISTS (SELECT 1 FROM usher_assignment ua
+                                WHERE ua.section_id = sc.section_id
+                                  AND ua.usher_staff_id = s.staff_id))
+    ) q;
+
+    IF n <> 0 THEN
+        RAISE EXCEPTION 'FAIL: % usher(s) counted as covering a hall they only half cover', n;
+    END IF;
+    RAISE NOTICE 'PASS  query 14 partial      covering some sections is not covering the hall';
+END $$;
+
+\echo ''
+\echo '=== a two-line booking where one line changes: total, seat and audit together ==='
+
+-- 45 -------------------------------------------------------------------
+DO $$
+DECLARE b int; c1 int; c2 int; total ticket.money_try;
+BEGIN
+    -- Build a two-ticket booking the way the system does it: the seats move
+    -- only through history rows, the lines go in without a price, and the
+    -- triggers price them and total the booking. The cinema performance of the
+    -- fixtures has no seats yet, so this booking is the only thing on it.
+    INSERT INTO seat (section_id, row_label, seat_number)
+        SELECT section_id, 'C', n FROM section, generate_series(1, 2) n WHERE code = 'TSCR';
+    SELECT seat_id INTO c1 FROM seat s JOIN section sc USING (section_id)
+     WHERE sc.code = 'TSCR' AND s.row_label = 'C' AND s.seat_number = 1;
+    SELECT seat_id INTO c2 FROM seat s JOIN section sc USING (section_id)
+     WHERE sc.code = 'TSCR' AND s.row_label = 'C' AND s.seat_number = 2;
+
+    INSERT INTO price_list (performance_id, category_id, price)
+        SELECT cperf, cat, 500.00 FROM t;
+    INSERT INTO seat_status_history (performance_id, seat_id, old_state, new_state)
+        SELECT cperf, c, NULL, 'AVAILABLE' FROM t, unnest(ARRAY[c1, c2]) c;
+
+    INSERT INTO booking (performance_id, customer_id, channel)
+        SELECT cperf, cust, 'ONLINE' FROM t RETURNING booking_id INTO b;
+    INSERT INTO seat_status_history (performance_id, seat_id, old_state, new_state, booking_id)
+        SELECT cperf, c, 'AVAILABLE', 'HELD', b FROM t, unnest(ARRAY[c1, c2]) c;
+    INSERT INTO booking_line (booking_id, line_no, seat_id) VALUES (b, 1, c1), (b, 2, c2);
+    UPDATE booking SET status = 'CONFIRMED' WHERE booking_id = b;
+    INSERT INTO seat_status_history (performance_id, seat_id, old_state, new_state, booking_id)
+        SELECT cperf, c, 'HELD', 'SOLD', b FROM t, unnest(ARRAY[c1, c2]) c;
+
+    SELECT total_amount INTO total FROM booking WHERE booking_id = b;
+    -- two tickets at 500.00, no promo: (1000 + 20 fee) * 1.20
+    IF total <> 1224.00 THEN
+        RAISE EXCEPTION 'FAIL: the two-line total is %, not 1224.00', total;
+    END IF;
+    IF (SELECT count(*) FROM seat_status WHERE performance_id = (SELECT cperf FROM t)
+          AND state = 'SOLD' AND booking_id = b) <> 2 THEN
+        RAISE EXCEPTION 'FAIL: the two seats are not both SOLD to booking %', b;
+    END IF;
+    IF (SELECT seats_remaining FROM performance WHERE performance_id = (SELECT cperf FROM t)) <> 0 THEN
+        RAISE EXCEPTION 'FAIL: seats_remaining is not 0 with both seats sold';
+    END IF;
+    RAISE NOTICE 'PASS  two-line booking      both seats SOLD, lines priced, total 1224.00';
+END $$;
+
+-- 46 -------------------------------------------------------------------
+DO $$
+DECLARE b int; c1 int; c2 int; total ticket.money_try; line1 ticket.money_try;
+        audit_before int; n int; ov jsonb; nv jsonb; key text;
+BEGIN
+    SELECT booking_id INTO b FROM booking WHERE performance_id = (SELECT cperf FROM t);
+    SELECT seat_id INTO c1 FROM booking_line WHERE booking_id = b AND line_no = 1;
+    SELECT seat_id INTO c2 FROM booking_line WHERE booking_id = b AND line_no = 2;
+    SELECT count(*) INTO audit_before FROM audit_log;
+    key := 'performance ' || (SELECT cperf FROM t) || ', category ' || (SELECT cat FROM t);
+
+    -- the price list moves first, so that the audit trigger has something to
+    -- record and the recomputed total can prove it still uses the old price
+    UPDATE price_list SET price = 650.00
+     WHERE performance_id = (SELECT cperf FROM t) AND category_id = (SELECT cat FROM t);
+
+    -- now one of the two tickets changes: it is released. Its seat goes back
+    -- through the history, and the line leaves the booking.
+    INSERT INTO seat_status_history (performance_id, seat_id, old_state, new_state)
+        SELECT cperf, c2, 'SOLD', 'AVAILABLE' FROM t;
+    DELETE FROM booking_line WHERE booking_id = b AND line_no = 2;
+
+    -- the total: one ticket left, still at the 500.00 it was bought for (BR4),
+    -- plus its fee and VAT: (500 + 10) * 1.20
+    SELECT total_amount INTO total FROM booking WHERE booking_id = b;
+    SELECT unit_price INTO line1 FROM booking_line WHERE booking_id = b AND line_no = 1;
+    IF total <> 612.00 THEN
+        RAISE EXCEPTION 'FAIL: after one line left, the total is % instead of 612.00', total;
+    END IF;
+    IF line1 <> 500.00 THEN
+        RAISE EXCEPTION 'FAIL: the remaining line now costs % - the price change reached it', line1;
+    END IF;
+
+    -- the seats: the released one is free, the other is untouched
+    IF NOT EXISTS (SELECT 1 FROM seat_status WHERE performance_id = (SELECT cperf FROM t)
+                     AND seat_id = c2 AND state = 'AVAILABLE' AND booking_id IS NULL) THEN
+        RAISE EXCEPTION 'FAIL: the released seat is not AVAILABLE';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM seat_status WHERE performance_id = (SELECT cperf FROM t)
+                     AND seat_id = c1 AND state = 'SOLD' AND booking_id = b) THEN
+        RAISE EXCEPTION 'FAIL: the other seat lost its sale';
+    END IF;
+    IF (SELECT seats_remaining FROM performance WHERE performance_id = (SELECT cperf FROM t)) <> 1 THEN
+        RAISE EXCEPTION 'FAIL: seats_remaining did not go back up to 1';
+    END IF;
+
+    -- the audit log: exactly one new row, the price change, with both values.
+    -- Releasing a ticket is not a price-list or contract change, so BR11 does
+    -- not audit it, and it must not have added a row of its own.
+    SELECT count(*) INTO n FROM audit_log;
+    IF n <> audit_before + 1 THEN
+        RAISE EXCEPTION 'FAIL: the audit log grew by % rows, not 1', n - audit_before;
+    END IF;
+    SELECT old_value, new_value INTO ov, nv FROM audit_log WHERE row_key = key;
+    IF ov ->> 'price' <> '500.00' OR nv ->> 'price' <> '650.00' THEN
+        RAISE EXCEPTION 'FAIL: the audit row says % -> %', ov ->> 'price', nv ->> 'price';
+    END IF;
+    RAISE NOTICE 'PASS  one line changes      total 612.00, seat freed, other seat sold, one audit row';
+END $$;
+
+-- 47 -------------------------------------------------------------------
+DO $$
+DECLARE total ticket.money_try;
+BEGIN
+    -- The fixture booking still has its two 750.00 tickets and the 10 % code
+    -- TEST10, so its total is 1644.00 (test 37). Taking the code back must put
+    -- the discount back into the total: (1500 + 20) * 1.20.
+    DELETE FROM promo_redemption WHERE booking_id = (SELECT bkg FROM t);
+    SELECT total_amount INTO total FROM booking WHERE booking_id = (SELECT bkg FROM t);
+    IF total <> 1824.00 THEN
+        RAISE EXCEPTION 'FAIL: with the promo code gone the total is % instead of 1824.00', total;
+    END IF;
+    RAISE NOTICE 'PASS  BR9 promo removed      the total loses the discount with the code';
 END $$;
 
 \echo ''
