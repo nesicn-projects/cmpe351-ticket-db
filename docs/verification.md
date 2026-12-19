@@ -17,7 +17,7 @@ From an empty database:
 ```bash
 createdb ticketdb
 ./build.sh ticketdb                                                  # 0
-psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/20_tests.sql ; echo $?    # 0, 60 PASS lines
+psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/20_tests.sql ; echo $?    # 0, 61 PASS lines
 psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/10_queries.sql ; echo $?  # 0
 python3 docs/verify_fds.py ; echo $?                                 # 0
 python3 docs/verify_fds.py --broken ; echo $?                        # 1
@@ -37,7 +37,7 @@ separate script and is not part of this timing.
 The tests run against the built database, not against a bare schema: they
 create their own rows, work only on those, and roll everything back at the end,
 so the database is unchanged and the suite can be run again at once. Running it
-on a schema with no sample data gives the same 60 `PASS` lines.
+on a schema with no sample data gives the same 61 `PASS` lines.
 
 ## The build is reproducible
 
@@ -65,7 +65,7 @@ ERROR:  FAIL: a city outside the six was accepted
 exit code 3
 ```
 
-Restoring the constraint returns the suite to 60 `PASS` lines and exit code 0.
+Restoring the constraint returns the suite to 61 `PASS` lines and exit code 0.
 
 **A wrong setup error.** Catching the error class alone is not enough: a mistake
 in a test's own fixture can raise the same class from a different constraint,
@@ -162,6 +162,38 @@ exactly what the old trigger did.
 Query 8 deliberately keeps its own copy of the formula rather than calling
 `booking_total()`: if the function were wrong, the stored totals and the check
 would be wrong in the same way and the check would see nothing.
+
+**A line leaves, then the promo code leaves.** BR9's total is made of parts,
+and a wrong part can hide inside a right-looking total. `booking_amounts()` in
+`sql/02_functions.sql` therefore returns every part on its own — subtotal,
+discount, fee, VAT, total — and `booking_total()` is its last column. Test 61
+takes one booking of three tickets (750 + 500 + 250) with the 20 % code and
+checks the subtotal, the discount, the total and the stored total after each
+step:
+
+| Step | Subtotal | Discount | Fee | VAT | Total |
+|---|---|---|---|---|---|
+| three tickets, 20 % code | 1500.00 | 300.00 | 30.00 | 246.00 | **1476.00** |
+| the 500.00 ticket removed | 1000.00 | 200.00 | 20.00 | 164.00 | **984.00** |
+| the promo code removed | 1000.00 | 0.00 | 20.00 | 204.00 | **1224.00** |
+
+The discount is a percentage of the lines, so it has to shrink with them in
+step 1 and vanish in step 2; nothing about it is stored, so it cannot go stale.
+The stored total can, and the test catches it at the exact step. Run on its own
+with one trigger dropped:
+
+| Trigger dropped | Result |
+|---|---|
+| `booking_line_total_ad` | `FAIL: step 1 stored total is 1476.00, not 984.00`, exit 3 |
+| `redemption_total_ad` | `FAIL: step 2 stored total is 984.00, not 1224.00`, exit 3 |
+
+In both runs the computed subtotal and discount were still right; only the
+stored total was left behind, and the message says which step and which amount.
+
+Splitting VAT out did not change a single total. The sample data still sums to
+2 252 301.13, and the old one-line formula and the new step-by-step one agree on
+every subtotal from 0.00 to 2000.00 (in steps of 0.07), at twelve discount
+rates and zero to four tickets — 1.7 million cases, no difference.
 
 **The procedures, and a failure in the middle.** Tests 48 to 60 cover the
 three functions and the four procedures of `sql/02_functions.sql`. A refusal

@@ -1327,5 +1327,54 @@ EXCEPTION WHEN raise_exception THEN
 END $$;
 
 \echo ''
+\echo '=== one booking: a line leaves, then the promo code leaves ==='
+
+-- 61 -------------------------------------------------------------------
+DO $$
+DECLARE b int; x record; stored ticket.money_try;
+BEGIN
+    -- Three tickets at 750 + 500 + 250 with TEST20, the 20 % code. Only the
+    -- money matters here, so the lines go in directly, without seat holds.
+    INSERT INTO booking (performance_id, customer_id, channel)
+        SELECT p1, cust, 'ONLINE' FROM t RETURNING booking_id INTO b;
+    INSERT INTO booking_line (booking_id, line_no, seat_id, unit_price)
+        SELECT b, n, e[n], (ARRAY[750.00, 500.00, 250.00])[n]
+        FROM t, generate_series(1, 3) n;
+    INSERT INTO promo_redemption (promo_code_id, booking_id)
+        SELECT promo_code_id, b FROM promo_code WHERE code = 'TEST20';
+
+    -- step 0: subtotal 1500, discount 20 % = 300, fee 30,
+    --         VAT 20 % of 1230 = 246, total 1476
+    SELECT * INTO x FROM booking_amounts(b);
+    SELECT total_amount INTO stored FROM booking WHERE booking_id = b;
+    IF x.subtotal <> 1500.00 THEN RAISE EXCEPTION 'FAIL: step 0 subtotal is %, not 1500.00', x.subtotal; END IF;
+    IF x.discount <>  300.00 THEN RAISE EXCEPTION 'FAIL: step 0 discount is %, not 300.00', x.discount; END IF;
+    IF x.total    <> 1476.00 THEN RAISE EXCEPTION 'FAIL: step 0 total is %, not 1476.00', x.total; END IF;
+    IF stored     <> 1476.00 THEN RAISE EXCEPTION 'FAIL: step 0 stored total is %, not 1476.00', stored; END IF;
+
+    -- step 1: the 500.00 ticket leaves. The discount is 20 % of what is left:
+    --         subtotal 1000, discount 200, fee 20, VAT 164, total 984
+    DELETE FROM booking_line WHERE booking_id = b AND line_no = 2;
+    SELECT * INTO x FROM booking_amounts(b);
+    SELECT total_amount INTO stored FROM booking WHERE booking_id = b;
+    IF x.subtotal <> 1000.00 THEN RAISE EXCEPTION 'FAIL: step 1 subtotal is %, not 1000.00', x.subtotal; END IF;
+    IF x.discount <>  200.00 THEN RAISE EXCEPTION 'FAIL: step 1 discount is %, not 200.00', x.discount; END IF;
+    IF x.total    <>  984.00 THEN RAISE EXCEPTION 'FAIL: step 1 total is %, not 984.00', x.total; END IF;
+    IF stored     <>  984.00 THEN RAISE EXCEPTION 'FAIL: step 1 stored total is %, not 984.00', stored; END IF;
+
+    -- step 2: the promo code leaves. Same lines, no discount any more:
+    --         subtotal 1000, discount 0, fee 20, VAT 204, total 1224
+    DELETE FROM promo_redemption WHERE booking_id = b;
+    SELECT * INTO x FROM booking_amounts(b);
+    SELECT total_amount INTO stored FROM booking WHERE booking_id = b;
+    IF x.subtotal <> 1000.00 THEN RAISE EXCEPTION 'FAIL: step 2 subtotal is %, not 1000.00', x.subtotal; END IF;
+    IF x.discount <>    0.00 THEN RAISE EXCEPTION 'FAIL: step 2 discount is %, not 0.00', x.discount; END IF;
+    IF x.total    <> 1224.00 THEN RAISE EXCEPTION 'FAIL: step 2 total is %, not 1224.00', x.total; END IF;
+    IF stored     <> 1224.00 THEN RAISE EXCEPTION 'FAIL: step 2 stored total is %, not 1224.00', stored; END IF;
+
+    RAISE NOTICE 'PASS  BR9 line, then promo   1476.00 -> 984.00 -> 1224.00, every amount checked';
+END $$;
+
+\echo ''
 \echo 'All tests finished. Rolling back; the database is left unchanged.'
 ROLLBACK;

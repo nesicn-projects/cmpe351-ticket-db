@@ -158,7 +158,7 @@ the same result on a bare schema and on the database `build.sh` has filled.
 
 ```bash
 ./build.sh ticketdb
-psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/20_tests.sql   # expected: 60 PASS, exit code 0
+psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/20_tests.sql   # expected: 61 PASS, exit code 0
 ```
 
 | Command | Expected exit code |
@@ -174,7 +174,5 @@ with `venue_city_ck` dropped, which fails at test 1 and exits with code 3, and a
 run where a wrong test fixture makes a different constraint fire.
 
 ## AI tools
- 
-Claude (Anthropic) was used while preparing this project. A full statement of
-what it was used for is kept in `docs/REPORT.pdf` for the final submission.
- 
+
+Claude (Anthropic) was used while preparing this project.

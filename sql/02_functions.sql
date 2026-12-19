@@ -1,6 +1,8 @@
 -- 02_functions.sql — the scenario's three functions and four procedures.
 --
---   booking_total(booking_id)                 BR9's formula, used by the triggers
+--   booking_amounts(booking_id)               BR9 step by step: subtotal, discount,
+--                                             fee, VAT and total
+--   booking_total(booking_id)                 BR9's total, used by the triggers
 --   promo_uses_left(promo_code_id)            BR5's remaining redemptions
 --   seat_map(performance_id)                  table function: one row per seat
 --
@@ -29,24 +31,52 @@ SET search_path = ticket, public;
 
 -- ============================================================== functions
 
+-- ---------------------------------------------------------- booking_amounts
+-- BR9 written out one amount at a time:
+--   subtotal = the line prices added up
+--   discount = the promo code's percentage of the subtotal, to the kurus
+--   fee      = 10.00 TRY per ticket
+--   vat      = 20 % of (subtotal - discount + fee), to the kurus
+--   total    = subtotal - discount + fee + vat
+-- Nothing here is stored. The discount is worked out from the lines every
+-- time, so it shrinks when a line leaves and is gone when the code is taken
+-- back. A booking with no lines gives zeros: an aggregate without GROUP BY
+-- always returns one row.
+CREATE FUNCTION ticket.booking_amounts(p_booking_id int)
+RETURNS TABLE (subtotal numeric, discount numeric, fee numeric, vat numeric, total numeric)
+LANGUAGE sql STABLE AS $$
+    WITH lines AS (
+        SELECT coalesce(sum(unit_price), 0) AS subtotal, count(*) AS tickets
+        FROM ticket.booking_line
+        WHERE booking_id = p_booking_id
+    ), promo AS (
+        SELECT coalesce(max(pc.discount_pct), 0) AS pct
+        FROM ticket.promo_redemption r
+        JOIN ticket.promo_code pc ON pc.promo_code_id = r.promo_code_id
+        WHERE r.booking_id = p_booking_id
+    ), parts AS (
+        SELECT l.subtotal,
+               round(l.subtotal * p.pct / 100, 2) AS discount,
+               10.00 * l.tickets                  AS fee
+        FROM lines l, promo p
+    ), taxed AS (
+        SELECT subtotal, discount, fee,
+               round((subtotal - discount + fee) * 0.20, 2) AS vat
+        FROM parts
+    )
+    SELECT subtotal, discount, fee, vat, subtotal - discount + fee + vat
+    FROM taxed;
+$$;
+
+
 -- ------------------------------------------------------------ booking_total
--- BR9: (sum of the line prices - promo discount + 10.00 TRY per ticket)
---      + 20 % VAT on that amount.
--- The discount is a percentage of the line prices. A booking with no lines
--- left totals 0: the aggregate without GROUP BY always returns one row.
--- Query 8 of 10_queries.sql deliberately writes this formula out again
--- instead of calling the function, so that a mistake here cannot hide itself
--- on both sides of its comparison.
+-- The last column of booking_amounts(). The triggers of 03_triggers.sql store
+-- it in booking.total_amount. Query 8 of 10_queries.sql deliberately writes
+-- BR9 out again instead of calling either function, so that a mistake here
+-- cannot hide itself on both sides of its comparison.
 CREATE FUNCTION ticket.booking_total(p_booking_id int) RETURNS numeric
 LANGUAGE sql STABLE AS $$
-    SELECT round(round(l.net
-                       - round(l.net * coalesce(pc.discount_pct, 0) / 100, 2)
-                       + 10.00 * l.tickets, 2) * 1.20, 2)
-    FROM (SELECT coalesce(sum(unit_price), 0) AS net, count(*) AS tickets
-          FROM ticket.booking_line
-          WHERE booking_id = p_booking_id) l
-    LEFT JOIN ticket.promo_redemption r ON r.booking_id = p_booking_id
-    LEFT JOIN ticket.promo_code pc      ON pc.promo_code_id = r.promo_code_id;
+    SELECT total FROM ticket.booking_amounts(p_booking_id);
 $$;
 
 
