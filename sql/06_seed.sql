@@ -5,12 +5,14 @@
 -- the same rows, so the expected row counts written above the queries in
 -- sql/10_queries.sql stay true on any PostgreSQL version.
 --
+-- The seed writes only the facts: the seat map goes in as seat_status_history
+-- rows and the booking lines go in without a price. The triggers of
+-- 03_triggers.sql derive the rest - seat_status, performance.seats_remaining,
+-- the ticket price (BR4) and booking.total_amount (BR9) - so the sample data
+-- is also a 27,000-row test of those triggers, and query 8 stays an
+-- independent check rather than a copy of the seed's own arithmetic.
+--
 -- Consistency the script guarantees:
---   * every seat of a performance has exactly one seat_status row (BR1);
---   * seat_status always equals the latest seat_status_history row (BR6);
---   * performance.seats_remaining equals the number of AVAILABLE seats (BR6);
---   * booking.total_amount equals lines - discount + fee + VAT (BR9), which is
---     what query 8 checks;
 --   * payments never exceed the total (BR9) and refunds never exceed what was
 --     paid (BR8).
 
@@ -303,8 +305,8 @@ SELECT pl.performance_id,
        st.held_at,
        CASE WHEN st.status IN ('CONFIRMED', 'CHECKED_IN', 'CANCELLED')
             THEN st.held_at + interval '4 minutes' END
-       -- total_amount keeps its default of 0 and is filled in further down,
-       -- once the lines exist
+       -- total_amount keeps its default of 0 until the lines exist; the
+       -- booking_line trigger then sets it
 FROM plan pl
 JOIN performance p USING (performance_id)
 JOIN hall h USING (hall_id)
@@ -358,12 +360,14 @@ FROM (
 ) o
 CROSS JOIN LATERAL generate_series(1, o.n_lines) g(i);
 
-INSERT INTO booking_line (booking_id, line_no, seat_id, unit_price)
-SELECT lp.booking_id, lp.line_no, hs.seat_id, pl.price
+-- No price is given: the BEFORE INSERT trigger of 03_triggers.sql looks it up
+-- in the performance's price list, which is BR4 doing its job on real data.
+-- The AFTER STATEMENT trigger then sets every booking's total in one pass.
+INSERT INTO booking_line (booking_id, line_no, seat_id)
+SELECT lp.booking_id, lp.line_no, hs.seat_id
 FROM line_plan lp
 JOIN performance p USING (performance_id)
-JOIN hall_seat hs ON hs.hall_id = p.hall_id AND hs.ord = lp.ord
-JOIN price_list pl ON pl.performance_id = lp.performance_id AND pl.category_id = hs.category_id;
+JOIN hall_seat hs ON hs.hall_id = p.hall_id AND hs.ord = lp.ord;
 
 
 -- ============================================================ promo redemption
@@ -385,82 +389,35 @@ WHERE b.booking_id % 5 = 0
   AND b.held_at::date BETWEEN DATE '2026-01-01' AND DATE '2026-12-31';
 
 
--- =============================================================== booking total
--- BR9: (lines - promo discount + 10.00 TRY per ticket) + 20 % VAT.
--- Query 8 recomputes exactly this and must find no row that disagrees.
-UPDATE booking b
-SET total_amount = t.total
-FROM (
-    SELECT l.booking_id,
-           round((round(l.net - round(l.net * coalesce(pc.discount_pct, 0) / 100, 2)
-                        + 10.00 * l.tickets, 2)) * 1.20, 2) AS total
-    FROM (SELECT booking_id, sum(unit_price) AS net, count(*) AS tickets
-          FROM booking_line GROUP BY booking_id) l
-    LEFT JOIN promo_redemption r ON r.booking_id = l.booking_id
-    LEFT JOIN promo_code pc ON pc.promo_code_id = r.promo_code_id
-) t
-WHERE t.booking_id = b.booking_id;
+-- ========================================================== seat status history
+-- This is the only table the seed writes the seat map into. The trigger of
+-- 03_triggers.sql turns each row into the seat's current status and keeps
+-- performance.seats_remaining in step, so BR6 holds by construction rather
+-- than because the seed remembered to keep two tables equal.
+--
+-- The five inserts below are the five stages a seat can go through, in order.
+-- A seat appears at most once inside each stage, so the trigger always sees
+-- that seat's changes in the right sequence.
 
-
--- ================================================================ seat statuses
--- Every seat of every performance gets exactly one row (BR1). Seats of a
--- confirmed or checked-in booking are SOLD, seats of a live hold are HELD, and
--- the seats of cancelled or expired bookings are back to AVAILABLE (BR3).
-INSERT INTO seat_status (performance_id, seat_id, state, changed_at)
-SELECT p.performance_id, hs.seat_id, 'AVAILABLE', p.starts_at - interval '60 days'
+-- stage 1: the seat map is created, every seat free
+INSERT INTO seat_status_history (performance_id, seat_id, old_state, new_state, changed_at, changed_by)
+SELECT p.performance_id, hs.seat_id, NULL, 'AVAILABLE',
+       p.starts_at - interval '60 days', 'seed'
 FROM performance p JOIN hall_seat hs ON hs.hall_id = p.hall_id;
 
-UPDATE seat_status ss
-SET state = x.state, booking_id = x.booking_id, changed_at = x.changed_at
-FROM (
-    SELECT b.performance_id, bl.seat_id, b.booking_id,
-           CASE WHEN b.status = 'HELD' THEN 'HELD' ELSE 'SOLD' END::ticket.seat_state AS state,
-           coalesce(b.confirmed_at, b.held_at) AS changed_at
-    FROM booking b JOIN booking_line bl USING (booking_id)
-    WHERE b.status IN ('HELD', 'CONFIRMED', 'CHECKED_IN')
-) x
-WHERE ss.performance_id = x.performance_id AND ss.seat_id = x.seat_id;
-
--- Every seventh performance has two seats blocked for technical reasons, which
--- v_seat_availability counts separately. Only seats that no booking ever
--- touched are blocked, so their history stays a clean AVAILABLE -> BLOCKED.
-UPDATE seat_status ss
-SET state = 'BLOCKED',
-    changed_at = p.starts_at - interval '30 days'
-FROM hall_seat hs, performance p
-WHERE hs.seat_id = ss.seat_id
-  AND p.performance_id = ss.performance_id
-  AND ss.state = 'AVAILABLE'
-  AND hs.ord IN (101, 102)
-  AND ss.performance_id % 7 = 0
-  AND NOT EXISTS (SELECT 1 FROM booking b JOIN booking_line bl USING (booking_id)
-                  WHERE b.performance_id = ss.performance_id AND bl.seat_id = ss.seat_id);
-
-
--- ========================================================== seat status history
--- BR6: the current status of a seat is always the result of its latest history
--- row. Every seat therefore gets a creation row, and every later change its own
--- row, so the seat map can be explained from this table alone.
-INSERT INTO seat_status_history (performance_id, seat_id, old_state, new_state, changed_at, changed_by)
-SELECT performance_id, seat_id, NULL, 'AVAILABLE',
-       (SELECT starts_at FROM performance p WHERE p.performance_id = ss.performance_id)
-           - interval '60 days',
-       'seed'
-FROM seat_status ss;
-
--- the hold that every sold or held seat went through first
+-- stage 2: the hold that every sold or held seat went through first
 INSERT INTO seat_status_history (performance_id, seat_id, old_state, new_state, booking_id, changed_at, changed_by)
 SELECT b.performance_id, bl.seat_id, 'AVAILABLE', 'HELD', b.booking_id, b.held_at, 'seed'
 FROM booking b JOIN booking_line bl USING (booking_id)
 WHERE b.status IN ('HELD', 'CONFIRMED', 'CHECKED_IN');
 
--- confirmation turns the hold into a sale (BR2)
+-- stage 3: confirmation turns the hold into a sale (BR2)
 INSERT INTO seat_status_history (performance_id, seat_id, old_state, new_state, booking_id, changed_at, changed_by)
 SELECT b.performance_id, bl.seat_id, 'HELD', 'SOLD', b.booking_id, b.confirmed_at, 'seed'
 FROM booking b JOIN booking_line bl USING (booking_id)
 WHERE b.status IN ('CONFIRMED', 'CHECKED_IN');
 
--- a cancelled or expired booking held its seats and then released them (BR3)
+-- stage 4: a cancelled or expired booking held its seats, then released them (BR3)
 INSERT INTO seat_status_history (performance_id, seat_id, old_state, new_state, booking_id, changed_at, changed_by)
 SELECT b.performance_id, bl.seat_id, 'AVAILABLE', 'HELD', b.booking_id, b.held_at, 'seed'
 FROM booking b JOIN booking_line bl USING (booking_id)
@@ -472,19 +429,18 @@ SELECT b.performance_id, bl.seat_id, 'HELD', 'AVAILABLE',
 FROM booking b JOIN booking_line bl USING (booking_id)
 WHERE b.status IN ('CANCELLED', 'EXPIRED');
 
--- and the blocked seats
+-- stage 5: every seventh performance has two seats blocked for technical
+-- reasons, which v_seat_availability counts on its own. Only seats no booking
+-- ever touched are blocked, so their history stays a clean AVAILABLE -> BLOCKED.
 INSERT INTO seat_status_history (performance_id, seat_id, old_state, new_state, changed_at, changed_by)
-SELECT performance_id, seat_id, 'AVAILABLE', 'BLOCKED', changed_at, 'seed'
-FROM seat_status WHERE state = 'BLOCKED';
-
-
--- ============================================================= seats remaining
--- BR6: seats_remaining is the number of AVAILABLE seats of the performance.
-UPDATE performance p
-SET seats_remaining = c.n
-FROM (SELECT performance_id, count(*) FILTER (WHERE state = 'AVAILABLE') AS n
-      FROM seat_status GROUP BY performance_id) c
-WHERE c.performance_id = p.performance_id;
+SELECT p.performance_id, hs.seat_id, 'AVAILABLE', 'BLOCKED',
+       p.starts_at - interval '30 days', 'seed'
+FROM performance p
+JOIN hall_seat hs ON hs.hall_id = p.hall_id
+WHERE p.performance_id % 7 = 0
+  AND hs.ord IN (101, 102)
+  AND NOT EXISTS (SELECT 1 FROM booking b JOIN booking_line bl USING (booking_id)
+                  WHERE b.performance_id = p.performance_id AND bl.seat_id = hs.seat_id);
 
 
 -- ==================================================================== payments
