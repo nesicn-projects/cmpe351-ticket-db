@@ -225,6 +225,9 @@ SELECT 'Kapı Görevlisi ' || i, 'door staff', ((i - 1) % 6) + 1,
        DATE '2023-06-01' + i * 13
 FROM generate_series(1, 8) i;
 
+-- the demo login door_demo (05_security.sql) is door staff 1, at venue 1
+UPDATE staff SET login_name = 'door_demo' WHERE full_name = 'Kapı Görevlisi 1';
+
 -- one usher per section of halls 1-6 and of both cinema halls: 26 ushers
 INSERT INTO staff (full_name, job_title, venue_id, supervisor_id, section_id, hired_on)
 SELECT 'Yer Gösterici ' || row_number() OVER (ORDER BY s.section_id),

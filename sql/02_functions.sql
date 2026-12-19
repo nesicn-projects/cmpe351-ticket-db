@@ -255,15 +255,21 @@ $$;
 -- block's BEGIN, so the failed insert leaves nothing behind, and the clause
 -- replaces the bare key violation with a message that says when and where
 -- that ticket was already scanned.
+--
+-- Door staff check tickets in only at their own venue (the row-level security
+-- bonus, 05_security.sql). This procedure runs as its owner, whom the policy
+-- does not filter, so it compares the two venues itself.
 CREATE PROCEDURE ticket.check_in_ticket(p_booking_id int, p_line_no int, p_gate text)
 LANGUAGE plpgsql
 SECURITY DEFINER SET search_path = ticket, pg_temp
 AS $$
 DECLARE
-    v_status booking_status;
-    v_staff  int;
-    v_when   timestamptz;
-    v_gate   text;
+    v_status      booking_status;
+    v_staff       int;
+    v_staff_venue int;
+    v_venue       int;
+    v_when        timestamptz;
+    v_gate        text;
 BEGIN
     SELECT status INTO v_status FROM booking WHERE booking_id = p_booking_id;
     IF NOT FOUND THEN
@@ -278,10 +284,21 @@ BEGIN
         RAISE EXCEPTION 'booking % has no ticket %', p_booking_id, p_line_no;
     END IF;
 
-    SELECT staff_id INTO v_staff FROM staff WHERE login_name = session_user;
+    SELECT staff_id, venue_id INTO v_staff, v_staff_venue
+    FROM staff WHERE login_name = session_user;
     IF NOT FOUND THEN
         RAISE EXCEPTION 'database user % is not registered as staff and cannot check tickets in',
             session_user;
+    END IF;
+
+    SELECT h.venue_id INTO v_venue
+    FROM booking b
+    JOIN performance p ON p.performance_id = b.performance_id
+    JOIN hall h        ON h.hall_id = p.hall_id
+    WHERE b.booking_id = p_booking_id;
+    IF v_venue IS DISTINCT FROM v_staff_venue THEN
+        RAISE EXCEPTION 'booking % is at venue %, but % works at venue %',
+            p_booking_id, v_venue, session_user, v_staff_venue;
     END IF;
 
     BEGIN

@@ -172,8 +172,14 @@ FOR EACH ROW EXECUTE FUNCTION ticket.trg_booking_line_price();
 --
 -- The DELETE triggers were added after a test on a two-line booking showed
 -- that removing one line left the total at the price of both (test 46).
+--
+-- The function is SECURITY DEFINER: a box-office clerk who redeems a promo
+-- code may not write booking totals himself (05_security.sql), so the
+-- trigger writes the new total with its owner's rights.
 CREATE FUNCTION ticket.trg_booking_total() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql
+SECURITY DEFINER SET search_path = ticket, pg_temp
+AS $$
 BEGIN
     UPDATE ticket.booking
     SET total_amount = ticket.booking_total(booking_id)
