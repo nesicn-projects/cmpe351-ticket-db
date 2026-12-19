@@ -382,6 +382,35 @@ done in 2s
 Both databases then pass `sql/21_security_tests.sql`, and either can be rebuilt
 without breaking the other.
 
+## The Turkish names survive a Windows console
+
+Every file in this repository is UTF-8. On Windows `psql` takes its client
+encoding from the console code page, which on a Turkish system is WIN1254, and
+then it reads the files wrongly. The sample data stops the build at the first
+`ş`:
+
+```
+psql:sql/06_seed.sql:30: ERROR:  character with byte sequence 0x9e in encoding "WIN1254" has no equivalent in encoding "UTF8"
+```
+
+The quieter half of the problem is worse: `ı` and `ö` do exist in WIN1254, so a
+venue called `Ladin Sahne Kadıköy` would have gone in without any error and
+without being that name any more.
+
+`build.sh` therefore sets `PGCLIENTENCODING=UTF8` for every file it runs, and
+the three files a person runs by hand — `10_queries.sql`, `20_tests.sql`,
+`21_security_tests.sql` — begin with `\encoding UTF8`, so they are right in
+pgAdmin's PSQL Tool as well. Re-run with the Turkish code page forced on the
+whole build, it now behaves exactly as it does anywhere else:
+
+```
+PGCLIENTENCODING=WIN1254 ./build.sh ticketdb      # done in 2s, exit 0
+sql/20_tests.sql           64 PASS, exit 0
+sql/21_security_tests.sql  16 PASS, exit 0
+411 bookings, total 2252301.13
+Ladin Kongre Merkezi | Ladin Sahne Kadıköy | Başkent Gösteri Merkezi | Körfez Sahne
+```
+
 ## What the sample data guarantees
 
 Checked after every build:

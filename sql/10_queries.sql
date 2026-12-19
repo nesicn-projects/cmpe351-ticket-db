@@ -7,6 +7,10 @@
 --
 -- "Sold" always means a booking line of a CONFIRMED or CHECKED_IN booking;
 -- held, cancelled and expired bookings are not sales.
+--
+-- These files are UTF-8; on a Windows console psql would otherwise read them
+-- in the console's own code page and mangle the Turkish names.
+\encoding UTF8
 
 SET search_path = ticket, public;
 

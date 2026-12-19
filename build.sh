@@ -7,6 +7,9 @@
 # 00_reset.sql drops only this project's schema and roles, so the build always
 # starts from empty even on a database that holds other work.
 #
+# 05_security.sql creates the roles, so run this as a superuser:
+#   PGUSER=postgres ./build.sh ticketdb
+#
 # psql is not on PATH in cmd on Windows, so its location can be given:
 #   PSQL="/c/Program Files/PostgreSQL/18/bin/psql.exe" ./build.sh
 #
@@ -14,6 +17,11 @@
 # this script exits non-zero.
 
 set -e
+
+# Every file here is UTF-8. On Windows psql takes its client encoding from the
+# console code page - WIN1254 on a Turkish system - and then the Turkish names
+# in the sample data either stop the build or, worse, go in silently wrong.
+export PGCLIENTENCODING=UTF8
 
 DB=${1:-ticketdb}
 PSQL=${PSQL:-psql}

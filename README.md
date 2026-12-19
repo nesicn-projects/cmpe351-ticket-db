@@ -63,14 +63,19 @@ separate script and is not part of it. Run it as a superuser such as
 
 ```bash
 createdb ticketdb
-./build.sh ticketdb
+PGUSER=postgres ./build.sh ticketdb
 ```
 
 `psql` is not on PATH in `cmd` on Windows, so from Git Bash give its location:
 
 ```bash
-PSQL="/c/Program Files/PostgreSQL/18/bin/psql.exe" ./build.sh ticketdb
+PGUSER=postgres PSQL="/c/Program Files/PostgreSQL/18/bin/psql.exe" ./build.sh ticketdb
 ```
+
+The files are UTF-8, and `build.sh` sets `PGCLIENTENCODING=UTF8` so that a
+Windows console's own code page cannot mangle the Turkish names in the sample
+data; `sql/10_queries.sql`, `sql/20_tests.sql` and `sql/21_security_tests.sql`
+set it themselves for the same reason.
 
 ## The sample data
 

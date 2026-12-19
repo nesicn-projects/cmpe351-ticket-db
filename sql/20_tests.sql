@@ -18,6 +18,10 @@
 -- same on both. (For a domain, PostgreSQL names the check <domain>_check.)
 -- Everything runs in one transaction and is rolled back at the end, so the
 -- database is left unchanged and the script can be run again any time.
+--
+-- These files are UTF-8; on a Windows console psql would otherwise read them
+-- in the console's own code page and mangle the Turkish names.
+\encoding UTF8
 
 \set ON_ERROR_STOP on
 BEGIN;
