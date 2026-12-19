@@ -209,6 +209,9 @@ CREATE TABLE ticket.customer (
 --     That is what keeps B3's dependency usher -> section true without a
 --     trigger (docs/03_normalization.md).
 -- venue_id NULL means the head office.
+-- login_name ties a staff member to a database login. check_in_ticket() has no
+-- staff parameter, so it finds the door staff by the user who calls it; staff
+-- with no database login simply leave it empty.
 CREATE TABLE ticket.staff (
     staff_id      int  GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     full_name     text NOT NULL,
@@ -217,6 +220,7 @@ CREATE TABLE ticket.staff (
     supervisor_id int  REFERENCES ticket.staff   ON DELETE RESTRICT ON UPDATE CASCADE,
     section_id    int  REFERENCES ticket.section ON DELETE RESTRICT ON UPDATE CASCADE,
     hired_on      date NOT NULL,
+    login_name    text UNIQUE,
 
     CONSTRAINT staff_section_uq UNIQUE (staff_id, section_id),
     CONSTRAINT staff_boss_ck    CHECK (supervisor_id <> staff_id)  -- nobody is their own boss

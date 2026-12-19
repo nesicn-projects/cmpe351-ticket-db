@@ -10,6 +10,8 @@
 --                                     or removed                     (BR4, BR9)
 --   4. price_list / organizer      -> write the old and new value to the audit
 --                                     log as jsonb                        (BR11)
+--   5. promo_redemption insert     -> refuse a code outside its validity
+--                                     period or already used up          (BR5)
 --
 -- Why the seat map is driven from the history table and not the other way
 -- round: BR6 says the current status of a seat is always the result of its
@@ -230,3 +232,40 @@ FOR EACH ROW EXECUTE FUNCTION ticket.trg_audit();
 CREATE TRIGGER organizer_audit_au
 AFTER UPDATE ON ticket.organizer
 FOR EACH ROW EXECUTE FUNCTION ticket.trg_audit();
+
+
+-- ===================================================== 5. promo redemption
+-- BR5: a code can be redeemed only inside its validity period and at most
+-- max_redemptions times, counted over its redemption rows. The count comes
+-- from promo_uses_left() in 02_functions.sql. A BEFORE ROW trigger sees the
+-- rows inserted earlier by the same statement, so a multi-row insert is
+-- counted correctly too.
+--
+-- Under READ COMMITTED two sessions can both count, both see one use left
+-- and both insert - the write skew of the concurrency experiments. That is a
+-- property of the isolation level, not a bug in this trigger, and it is shown
+-- and fixed there with SERIALIZABLE.
+CREATE FUNCTION ticket.trg_promo_check() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+    pc ticket.promo_code;
+BEGIN
+    SELECT * INTO pc FROM ticket.promo_code WHERE promo_code_id = NEW.promo_code_id;
+
+    IF NEW.redeemed_at::date NOT BETWEEN pc.valid_from AND pc.valid_to THEN
+        RAISE EXCEPTION 'promo code % is valid from % to %, not on %',
+            pc.code, pc.valid_from, pc.valid_to, NEW.redeemed_at::date;
+    END IF;
+
+    IF ticket.promo_uses_left(NEW.promo_code_id) <= 0 THEN
+        RAISE EXCEPTION 'promo code % is used up: % of % redemptions taken',
+            pc.code, pc.max_redemptions, pc.max_redemptions;
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER redemption_check_bi
+BEFORE INSERT ON ticket.promo_redemption
+FOR EACH ROW EXECUTE FUNCTION ticket.trg_promo_check();
