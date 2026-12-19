@@ -10,6 +10,7 @@
 --   confirm_booking(booking_id)               BR2: turn the hold into a sale
 --   check_in_ticket(booking_id, line_no, gate) BR3: scan one ticket at the door
 --   move_booking(booking_id, new_performance_id, new_seat_ids)   BR7
+--   cancel_booking(booking_id)                BR3: cancel, and give the seats back
 --
 -- Every procedure runs as one atomic unit: it has no COMMIT inside and does not
 -- swallow its own errors, so if any step fails, PostgreSQL undoes every step
@@ -407,5 +408,25 @@ BEGIN
     END LOOP;
 
     UPDATE booking SET performance_id = p_new_performance_id WHERE booking_id = p_booking_id;
+END;
+$$;
+
+
+-- ----------------------------------------------------------- cancel_booking
+-- BR3: a HELD or CONFIRMED booking is cancelled; the booking trigger refuses
+-- any other status and gives the seats back. Not one of the four procedures
+-- the assignment names: it is how a box-office clerk cancels. The clerks get
+-- EXECUTE on it but no UPDATE on booking, because with UPDATE they could also
+-- set CONFIRMED or CHECKED_IN by hand, without the checks of confirm_booking
+-- and check_in_ticket.
+CREATE PROCEDURE ticket.cancel_booking(p_booking_id int)
+LANGUAGE plpgsql
+SECURITY DEFINER SET search_path = ticket, pg_temp
+AS $$
+BEGIN
+    UPDATE booking SET status = 'CANCELLED' WHERE booking_id = p_booking_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'booking % does not exist', p_booking_id;
+    END IF;
 END;
 $$;

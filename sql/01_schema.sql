@@ -310,7 +310,7 @@ CREATE TABLE ticket.payment (
 
 -- ----------------------------------------------------------------- refund
 -- BR8 (refunds never exceed what was paid) compares sums over two tables, so
--- it belongs in the refund procedure, not in a CHECK.
+-- it cannot be a CHECK; the refund trigger in 03_triggers.sql enforces it.
 CREATE TABLE ticket.refund (
     refund_id   int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     payment_id  int NOT NULL REFERENCES ticket.payment ON DELETE RESTRICT ON UPDATE CASCADE,

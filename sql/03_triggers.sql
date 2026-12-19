@@ -3,7 +3,9 @@
 --   1. seat_status_history insert  -> maintain seat_status and seats_remaining,
 --                                     and refuse a move the current state does
 --                                     not allow                      (BR1, BR6)
---   2. booking status update       -> refuse an invalid transition        (BR3)
+--   2. booking status update       -> refuse an invalid transition, and give
+--                                     the seats of an expired or cancelled
+--                                     booking back                        (BR3)
 --   3. booking_line / redemption   -> fill the price from the price list, and
 --                                     keep the booking total correct whenever
 --                                     a line or a promo code is added, changed
@@ -12,6 +14,8 @@
 --                                     log as jsonb                        (BR11)
 --   5. promo_redemption insert     -> refuse a code outside its validity
 --                                     period or already used up          (BR5)
+--   6. payment insert              -> payments never exceed the total     (BR9)
+--   7. refund insert               -> refunds never exceed what was paid  (BR8)
 --
 -- Why the seat map is driven from the history table and not the other way
 -- round: BR6 says the current status of a seat is always the result of its
@@ -87,6 +91,8 @@ FOR EACH ROW EXECUTE FUNCTION ticket.trg_seat_history();
 -- ======================================================= 2. booking status
 -- BR3: HELD -> CONFIRMED -> CHECKED_IN; EXPIRED only from HELD; CANCELLED from
 -- HELD or CONFIRMED. Nothing moves out of CHECKED_IN, EXPIRED or CANCELLED.
+-- An expired or cancelled booking gives its seats back: one history row per
+-- seat, so the seat trigger frees it and counts it back into seats_remaining.
 CREATE FUNCTION ticket.trg_booking_status() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -102,6 +108,13 @@ BEGIN
 
     IF NEW.status = 'CONFIRMED' AND NEW.confirmed_at IS NULL THEN
         NEW.confirmed_at := now();
+    END IF;
+
+    IF NEW.status IN ('EXPIRED', 'CANCELLED') THEN
+        INSERT INTO ticket.seat_status_history (performance_id, seat_id, old_state, new_state)
+        SELECT performance_id, seat_id, state, 'AVAILABLE'
+        FROM ticket.seat_status
+        WHERE booking_id = OLD.booking_id;
     END IF;
 
     RETURN NEW;
@@ -269,3 +282,62 @@ $$;
 CREATE TRIGGER redemption_check_bi
 BEFORE INSERT ON ticket.promo_redemption
 FOR EACH ROW EXECUTE FUNCTION ticket.trg_promo_check();
+
+
+-- ============================================================= 6. payments
+-- BR9, second half: the payments of a booking never add up to more than its
+-- total. Paying exactly the total, in one go or in parts, is fine.
+--
+-- Two payments for the same booking at the very same moment could both pass
+-- this check under READ COMMITTED: the same pattern as the promo-code write
+-- skew of the concurrency experiments.
+CREATE FUNCTION ticket.trg_payment_check() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+    v_total numeric;
+    v_paid  numeric;
+BEGIN
+    SELECT total_amount INTO v_total FROM ticket.booking WHERE booking_id = NEW.booking_id;
+    SELECT coalesce(sum(amount), 0) INTO v_paid FROM ticket.payment WHERE booking_id = NEW.booking_id;
+
+    IF v_paid + NEW.amount > v_total THEN
+        RAISE EXCEPTION 'booking % has a total of % and % is paid already; a payment of % would exceed the total',
+            NEW.booking_id, v_total, v_paid, NEW.amount;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER payment_check_bi
+BEFORE INSERT ON ticket.payment
+FOR EACH ROW EXECUTE FUNCTION ticket.trg_payment_check();
+
+
+-- ============================================================== 7. refunds
+-- BR8: a booking may be refunded in several parts, but its refunds never add
+-- up to more than was paid for it. A refund belongs to one payment, and the
+-- comparison is over all payments and refunds of that payment's booking.
+CREATE FUNCTION ticket.trg_refund_check() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+    v_booking  int;
+    v_paid     numeric;
+    v_refunded numeric;
+BEGIN
+    SELECT booking_id INTO v_booking FROM ticket.payment WHERE payment_id = NEW.payment_id;
+    SELECT coalesce(sum(amount), 0) INTO v_paid FROM ticket.payment WHERE booking_id = v_booking;
+    SELECT coalesce(sum(r.amount), 0) INTO v_refunded
+    FROM ticket.refund r JOIN ticket.payment p ON p.payment_id = r.payment_id
+    WHERE p.booking_id = v_booking;
+
+    IF v_refunded + NEW.amount > v_paid THEN
+        RAISE EXCEPTION 'booking % was paid % and % is refunded already; a refund of % would exceed what was paid',
+            v_booking, v_paid, v_refunded, NEW.amount;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER refund_check_bi
+BEFORE INSERT ON ticket.refund
+FOR EACH ROW EXECUTE FUNCTION ticket.trg_refund_check();

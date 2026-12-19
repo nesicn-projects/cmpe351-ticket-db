@@ -574,8 +574,10 @@ END $$;
 DO $$
 DECLARE n int;
 BEGIN
+    -- the booking is paid exactly its total (BR9 refuses any more)
     INSERT INTO payment (booking_id, method, amount)
-        SELECT bkg, 'CARD', 910.00 FROM t;
+        SELECT b.booking_id, 'CARD', b.total_amount
+        FROM booking b WHERE b.booking_id = (SELECT bkg FROM t);
     INSERT INTO refund (payment_id, amount, reason)
         SELECT payment_id, 100.00, 'partial refund' FROM payment
         WHERE booking_id = (SELECT bkg FROM t);
@@ -1373,6 +1375,97 @@ BEGIN
     IF stored     <> 1224.00 THEN RAISE EXCEPTION 'FAIL: step 2 stored total is %, not 1224.00', stored; END IF;
 
     RAISE NOTICE 'PASS  BR9 line, then promo   1476.00 -> 984.00 -> 1224.00, every amount checked';
+END $$;
+
+\echo ''
+\echo '=== payments and refunds ==='
+
+-- 62 -------------------------------------------------------------------
+DO $$
+DECLARE b int; m text;
+BEGIN
+    -- one ticket at 500.00: total (500 + 10) * 1.20 = 612.00
+    INSERT INTO booking (performance_id, customer_id, channel)
+        SELECT p1, cust, 'ONLINE' FROM t RETURNING booking_id INTO b;
+    INSERT INTO booking_line (booking_id, line_no, seat_id, unit_price)
+        SELECT b, 1, e[1], 500.00 FROM t;
+    INSERT INTO payment (booking_id, method, amount) VALUES (b, 'CARD', 600.00);
+    BEGIN
+        -- one kurus more than is left to pay
+        INSERT INTO payment (booking_id, method, amount) VALUES (b, 'CASH', 12.01);
+        RAISE EXCEPTION 'FAIL: the payments went over the booking total';
+    EXCEPTION WHEN raise_exception THEN
+        GET STACKED DIAGNOSTICS m = MESSAGE_TEXT;
+        IF m LIKE 'FAIL:%' THEN RAISE; END IF;
+        IF m NOT LIKE '%would exceed the total' THEN
+            RAISE EXCEPTION 'FAIL: wrong error from the payment trigger: %', m;
+        END IF;
+    END;
+    -- exactly what is left is still accepted
+    INSERT INTO payment (booking_id, method, amount) VALUES (b, 'CASH', 12.00);
+    RAISE NOTICE 'PASS  BR9 payments           paid up to the total, not one kurus more';
+END $$;
+
+-- 63 -------------------------------------------------------------------
+DO $$
+DECLARE b int; p int; m text;
+BEGIN
+    -- the same kind of booking, paid in full, then refunded in two parts
+    INSERT INTO booking (performance_id, customer_id, channel)
+        SELECT p1, cust, 'ONLINE' FROM t RETURNING booking_id INTO b;
+    INSERT INTO booking_line (booking_id, line_no, seat_id, unit_price)
+        SELECT b, 1, e[1], 500.00 FROM t;
+    INSERT INTO payment (booking_id, method, amount)
+        VALUES (b, 'CARD', 612.00) RETURNING payment_id INTO p;
+    INSERT INTO refund (payment_id, amount) VALUES (p, 400.00);
+    BEGIN
+        INSERT INTO refund (payment_id, amount) VALUES (p, 212.01);
+        RAISE EXCEPTION 'FAIL: the refunds went over what was paid';
+    EXCEPTION WHEN raise_exception THEN
+        GET STACKED DIAGNOSTICS m = MESSAGE_TEXT;
+        IF m LIKE 'FAIL:%' THEN RAISE; END IF;
+        IF m NOT LIKE '%would exceed what was paid' THEN
+            RAISE EXCEPTION 'FAIL: wrong error from the refund trigger: %', m;
+        END IF;
+    END;
+    INSERT INTO refund (payment_id, amount) VALUES (p, 212.00);
+    RAISE NOTICE 'PASS  BR8 refunds            refunded in parts, never more than was paid';
+END $$;
+
+\echo ''
+\echo '=== BR3: an expired or cancelled booking gives its seats back ==='
+
+-- 64 -------------------------------------------------------------------
+DO $$
+DECLARE b1 int; b2 int; s int[]; before int; after int; n int;
+BEGIN
+    SELECT array_agg(seat_id) INTO s
+    FROM (SELECT ss.seat_id FROM seat_status ss, t
+          WHERE ss.performance_id = t.p1 AND ss.seat_id = ANY (t.e) AND ss.state = 'AVAILABLE'
+          ORDER BY ss.seat_id LIMIT 2) x;
+    SELECT seats_remaining INTO before FROM performance WHERE performance_id = (SELECT p1 FROM t);
+
+    -- a confirmed booking of two seats is cancelled ...
+    INSERT INTO booking (performance_id, customer_id, channel)
+        SELECT p1, cust, 'ONLINE' FROM t RETURNING booking_id INTO b1;
+    CALL hold_seats(b1, s);
+    CALL confirm_booking(b1);
+    CALL cancel_booking(b1);
+
+    -- ... so another booking can hold the same seats, and its hold expires
+    INSERT INTO booking (performance_id, customer_id, channel)
+        SELECT p1, cust, 'ONLINE' FROM t RETURNING booking_id INTO b2;
+    CALL hold_seats(b2, s);
+    UPDATE booking SET status = 'EXPIRED' WHERE booking_id = b2;
+
+    SELECT count(*) INTO n FROM seat_status
+    WHERE performance_id = (SELECT p1 FROM t) AND seat_id = ANY (s) AND state = 'AVAILABLE';
+    SELECT seats_remaining INTO after FROM performance WHERE performance_id = (SELECT p1 FROM t);
+    IF n <> 2 OR after <> before THEN
+        RAISE EXCEPTION 'FAIL: % of the 2 seats are free again, seats_remaining is % instead of %',
+            n, after, before;
+    END IF;
+    RAISE NOTICE 'PASS  BR3 seats come back    cancelled, then expired: both seats free, seats_remaining back at %', after;
 END $$;
 
 \echo ''

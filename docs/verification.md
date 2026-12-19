@@ -17,7 +17,7 @@ From an empty database:
 ```bash
 createdb ticketdb
 ./build.sh ticketdb                                                  # 0
-psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/20_tests.sql ; echo $?    # 0, 61 PASS lines
+psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/20_tests.sql ; echo $?    # 0, 64 PASS lines
 psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/10_queries.sql ; echo $?  # 0
 python3 docs/verify_fds.py ; echo $?                                 # 0
 python3 docs/verify_fds.py --broken ; echo $?                        # 1
@@ -37,7 +37,7 @@ separate script and is not part of this timing.
 The tests run against the built database, not against a bare schema: they
 create their own rows, work only on those, and roll everything back at the end,
 so the database is unchanged and the suite can be run again at once. Running it
-on a schema with no sample data gives the same 61 `PASS` lines.
+on a schema with no sample data gives the same 64 `PASS` lines.
 
 ## The build is reproducible
 
@@ -65,7 +65,7 @@ ERROR:  FAIL: a city outside the six was accepted
 exit code 3
 ```
 
-Restoring the constraint returns the suite to 61 `PASS` lines and exit code 0.
+Restoring the constraint returns the suite to 64 `PASS` lines and exit code 0.
 
 **A wrong setup error.** Catching the error class alone is not enough: a mistake
 in a test's own fixture can raise the same class from a different constraint,
@@ -195,6 +195,30 @@ Splitting VAT out did not change a single total. The sample data still sums to
 every subtotal from 0.00 to 2000.00 (in steps of 0.07), at twelve discount
 rates and zero to four tickets — 1.7 million cases, no difference.
 
+**Payments and refunds.** BR8 and the second half of BR9 were the last two
+business rules nothing enforced. Two `BEFORE INSERT` triggers now do: a
+payment is refused if the booking's payments would add up to more than its
+total, and a refund is refused if the booking's refunds would add up to more
+than was paid. Tests 62 and 63 try both one kurus over the limit and then
+exactly up to it — the first is refused, the second accepted. The sample
+data's 433 payments and 30 refunds all pass through the same triggers.
+
+**A cancelled booking gives its seats back.** BR3 says an expired or cancelled
+booking releases its seats, and nothing did that: cancelling a confirmed
+booking left its four seats `SOLD` to it and `seats_remaining` where it was.
+The booking-status trigger now writes one history row per seat of such a
+booking, so the seat trigger frees each seat and counts it back (BR6). A
+small fifth procedure, `cancel_booking`, is how a box-office clerk cancels.
+Test 64 cancels a confirmed booking with it, holds the same two seats for a
+second booking —
+which only works if they really came back — lets that hold expire, and checks
+that both seats are free and `seats_remaining` is where it started. With the
+release taken out again, the suite stops at test 64, exit 3:
+
+```
+ERROR:  seat TBOX-E1 of performance 123 is SOLD to booking 421, cannot hold it for booking 422
+```
+
 **The procedures, and a failure in the middle.** Tests 48 to 60 cover the
 three functions and the four procedures of `sql/02_functions.sql`. A refusal
 names the object and the numbers involved, in the form the assignment asks for:
@@ -268,7 +292,7 @@ Checked after every build:
 | BR6 — the current status is the latest history row | every seat gets a creation row and every change its own row |
 | BR6 — `seats_remaining` is the number of free seats | recomputed from `seat_status` at the end of the seed |
 | BR9 — the booking total | computed once in the seed and re-checked by query 8 |
-| BR8 — refunds never exceed payments | each refund is the amount of one of that booking's payments |
+| BR8 — refunds never exceed payments | each refund is the amount of one of that booking's payments, and the refund trigger checks it |
 | BR5 — redemptions within the period and under the maximum | the promo code is chosen by the month of the booking |
 | at least 3 performances ≥ 90 % sold | three cinema screenings sell 148 of their 160 seats |
 | all activity inside 2026 | holds are never dated before 2 January 2026 |

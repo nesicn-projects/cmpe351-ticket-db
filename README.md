@@ -29,8 +29,8 @@ docs/verification.md       recorded output of the checks, with their exit codes
 build.sh                   rebuilds the whole database from empty
 sql/00_reset.sql           drops only this project's schema and roles
 sql/01_schema.sql          tables, domains, enums and constraints
-sql/02_functions.sql       seat_map, booking_total, promo_uses_left and the four procedures
-sql/03_triggers.sql        the triggers of BR1, BR3, BR4/BR9, BR5 and BR11
+sql/02_functions.sql       seat_map, booking_amounts, booking_total, promo_uses_left, five procedures
+sql/03_triggers.sql        the triggers of BR1, BR3, BR4/BR9, BR5, BR8 and BR11
 sql/04_views.sql           the five required views
 sql/06_seed.sql            sample data for the whole of 2026
 sql/10_queries.sql         the twenty queries of the scenario
@@ -102,7 +102,8 @@ SELECT * FROM seat_map(2) WHERE label IN ('BOX-A2', 'BOX-A3');  -- both SOLD
 ```
 
 `move_booking(booking, new_performance, seats)` moves a confirmed booking to
-another performance of the same event (BR7). `check_in_ticket(booking, ticket,
+another performance of the same event (BR7), and `cancel_booking(booking)`
+cancels a held or confirmed one and gives its seats back (BR3). `check_in_ticket(booking, ticket,
 gate)` finds the door staff member by the database login that calls it
 (`staff.login_name`), so it works for a login registered as door staff; the
 demo login for that comes with the security part. Every procedure is
@@ -158,7 +159,7 @@ the same result on a bare schema and on the database `build.sh` has filled.
 
 ```bash
 ./build.sh ticketdb
-psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/20_tests.sql   # expected: 61 PASS, exit code 0
+psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/20_tests.sql   # expected: 64 PASS, exit code 0
 ```
 
 | Command | Expected exit code |
