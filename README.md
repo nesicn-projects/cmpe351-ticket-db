@@ -29,8 +29,8 @@ docs/verification.md       recorded output of the checks, with their exit codes
 build.sh                   rebuilds the whole database from empty
 sql/00_reset.sql           drops only this project's schema and roles
 sql/01_schema.sql          tables, domains, enums and constraints
-sql/02_functions.sql       booking_total() so far; the other functions and the procedures follow
-sql/03_triggers.sql        the triggers of BR1, BR3, BR4/BR9 and BR11
+sql/02_functions.sql       seat_map, booking_total, promo_uses_left and the four procedures
+sql/03_triggers.sql        the triggers of BR1, BR3, BR4/BR9, BR5 and BR11
 sql/04_views.sql           the five required views
 sql/06_seed.sql            sample data for the whole of 2026
 sql/10_queries.sql         the twenty queries of the scenario
@@ -87,6 +87,27 @@ arithmetic, so two builds produce exactly the same rows. That is why the
 expected row count written above each query in `sql/10_queries.sql` can be
 relied on.
 
+## Calling the procedures
+
+On a freshly built database, seats 218 and 219 of performance 2 are free
+(`BOX-A2` and `BOX-A3`), and the new booking gets number 412:
+
+```sql
+SET search_path = ticket;
+INSERT INTO booking (performance_id, customer_id, channel)
+    VALUES (2, 1, 'ONLINE') RETURNING booking_id;           -- 412
+CALL hold_seats(412, ARRAY[218, 219]);                       -- BR1, BR2
+CALL confirm_booking(412);                                   -- BR2: CONFIRMED, total 4516.80
+SELECT * FROM seat_map(2) WHERE label IN ('BOX-A2', 'BOX-A3');  -- both SOLD
+```
+
+`move_booking(booking, new_performance, seats)` moves a confirmed booking to
+another performance of the same event (BR7). `check_in_ticket(booking, ticket,
+gate)` finds the door staff member by the database login that calls it
+(`staff.login_name`), so it works for a login registered as door staff; the
+demo login for that comes with the security part. Every procedure is
+all-or-nothing: a failed call leaves no partial change.
+
 ## Running the queries
 
 ```bash
@@ -137,7 +158,7 @@ the same result on a bare schema and on the database `build.sh` has filled.
 
 ```bash
 ./build.sh ticketdb
-psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/20_tests.sql   # expected: 47 PASS, exit code 0
+psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/20_tests.sql   # expected: 60 PASS, exit code 0
 ```
 
 | Command | Expected exit code |

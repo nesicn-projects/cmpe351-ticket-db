@@ -90,8 +90,8 @@ INSERT INTO check_in (booking_id, line_no, door_staff_id, gate)
     FROM booking b JOIN customer c USING (customer_id), staff st
     WHERE c.full_name = 'Test Müşteri' AND st.full_name = 'Test Yer Gösterici';
 INSERT INTO promo_code (code, discount_pct, valid_from, valid_to, max_redemptions)
-    VALUES ('TEST10', 10.00, DATE '2026-01-01', DATE '2026-12-31', 5),
-           ('TEST20', 20.00, DATE '2026-01-01', DATE '2026-12-31', 5);
+    VALUES ('TEST10', 10.00, DATE '2026-01-01', DATE '2099-12-31', 5),
+           ('TEST20', 20.00, DATE '2026-01-01', DATE '2099-12-31', 5);
 INSERT INTO promo_redemption (promo_code_id, booking_id)
     SELECT pc.promo_code_id, b.booking_id
     FROM promo_code pc, booking b JOIN customer c USING (customer_id)
@@ -105,6 +105,44 @@ INSERT INTO seat_status (performance_id, seat_id, state, booking_id)
       AND c.full_name = 'Test Müşteri' AND sc.code = 'TPAR';
 
 
+-- ------------------------------------------ fixtures for the procedure tests
+-- A second event with two performances in Test Salon, so that a booking can
+-- be moved between them (BR7), four seats of a section of their own (TBOX),
+-- a price list and a seat map for both, three empty bookings, and a door
+-- staff member whose login is whoever runs these tests.
+INSERT INTO event (organizer_id, title, event_kind, artist_name)
+    SELECT organizer_id, 'Test Turne', 'CONCERT', 'Test Grup'
+    FROM organizer WHERE name = 'Test Organizatör';
+INSERT INTO section (hall_id, code, category_id)
+    SELECT h.hall_id, 'TBOX', c.category_id
+    FROM hall h, ticket_category c WHERE h.name = 'Test Salon' AND c.code = 'TVIP';
+INSERT INTO seat (section_id, row_label, seat_number)
+    SELECT section_id, 'E', n FROM section, generate_series(1, 4) n WHERE code = 'TBOX';
+INSERT INTO performance (event_id, hall_id, starts_at, ends_at)
+    SELECT e.event_id, h.hall_id, d, d + interval '2 hours'
+    FROM event e, hall h,
+         unnest(ARRAY[timestamptz '2026-08-01 20:00+03', timestamptz '2026-08-02 20:00+03']) d
+    WHERE e.title = 'Test Turne' AND h.name = 'Test Salon';
+INSERT INTO price_list (performance_id, category_id, price)
+    SELECT p.performance_id, c.category_id, 400.00
+    FROM performance p JOIN event e USING (event_id), ticket_category c
+    WHERE e.title = 'Test Turne' AND c.code = 'TVIP';
+INSERT INTO seat_status_history (performance_id, seat_id, old_state, new_state)
+    SELECT p.performance_id, s.seat_id, NULL, 'AVAILABLE'
+    FROM performance p JOIN event e USING (event_id)
+         JOIN section sc ON sc.hall_id = p.hall_id
+         JOIN seat s ON s.section_id = sc.section_id
+    WHERE e.title = 'Test Turne';
+INSERT INTO booking (performance_id, customer_id, channel)
+    SELECT p.performance_id, c.customer_id, 'ONLINE'
+    FROM performance p JOIN event e USING (event_id), customer c,
+         generate_series(1, 3)
+    WHERE e.title = 'Test Turne' AND p.starts_at = '2026-08-01 20:00+03'
+      AND c.full_name = 'Test Müşteri';
+INSERT INTO staff (full_name, job_title, venue_id, login_name, hired_on)
+    SELECT 'Test Kapı Görevlisi', 'door staff', venue_id, session_user, DATE '2026-01-05'
+    FROM venue WHERE name = 'Test Sahne';
+
 -- Every test below works on these rows and on no others, so the suite behaves
 -- the same on a bare schema and on the database that build.sh has filled with
 -- sample data. The temporary table disappears with the ROLLBACK.
@@ -112,8 +150,9 @@ CREATE TEMP TABLE t AS
 SELECT (SELECT p.performance_id FROM performance p JOIN event e USING (event_id)
           JOIN hall h ON h.hall_id = p.hall_id
           WHERE e.title = 'Test Konseri' AND h.name = 'Test Salon')        AS perf,
-       (SELECT booking_id FROM booking b JOIN customer c USING (customer_id)
-          WHERE c.full_name = 'Test Müşteri')                              AS bkg,
+       (SELECT b.booking_id FROM booking b JOIN customer c USING (customer_id)
+          JOIN performance p USING (performance_id) JOIN event e USING (event_id)
+          WHERE c.full_name = 'Test Müşteri' AND e.title = 'Test Konseri') AS bkg,
        (SELECT seat_id FROM seat s JOIN section sc USING (section_id)
           WHERE sc.code = 'TPAR')                                          AS seat,
        (SELECT section_id FROM section WHERE code = 'TPAR')                AS par,
@@ -128,7 +167,16 @@ SELECT (SELECT p.performance_id FROM performance p JOIN event e USING (event_id)
        (SELECT hall_id FROM hall WHERE name = 'Test Sinema')               AS cinema,
        (SELECT p.performance_id FROM performance p JOIN hall h ON h.hall_id = p.hall_id
           WHERE h.name = 'Test Sinema')                                    AS cperf,
-       (SELECT staff_id FROM staff WHERE full_name = 'Test Sinema Görevlisi') AS cinema_usher;
+       (SELECT staff_id FROM staff WHERE full_name = 'Test Sinema Görevlisi') AS cinema_usher,
+       (SELECT p.performance_id FROM performance p JOIN event e USING (event_id)
+          WHERE e.title = 'Test Turne' AND p.starts_at = '2026-08-01 20:00+03') AS p1,
+       (SELECT p.performance_id FROM performance p JOIN event e USING (event_id)
+          WHERE e.title = 'Test Turne' AND p.starts_at = '2026-08-02 20:00+03') AS p2,
+       (SELECT array_agg(s.seat_id ORDER BY s.seat_number) FROM seat s
+          JOIN section sc USING (section_id) WHERE sc.code = 'TBOX')       AS e,
+       (SELECT array_agg(b.booking_id ORDER BY b.booking_id) FROM booking b
+          JOIN performance p USING (performance_id) JOIN event ev USING (event_id)
+          WHERE ev.title = 'Test Turne')                                   AS bk;
 
 \echo ''
 \echo '=== negative tests: each statement below MUST be rejected ==='
@@ -991,6 +1039,291 @@ BEGIN
         RAISE EXCEPTION 'FAIL: with the promo code gone the total is % instead of 1824.00', total;
     END IF;
     RAISE NOTICE 'PASS  BR9 promo removed      the total loses the discount with the code';
+END $$;
+
+\echo ''
+\echo '=== functions and procedures ==='
+
+-- The procedure tests share one story on the Test Turne fixtures: booking A
+-- holds two seats, is confirmed, is moved to the other performance and is
+-- checked in; bookings B and C are the ones that get refused on the way.
+-- In the comments below, E1..E4 are the four TBOX seats, P1 and P2 the two
+-- performances.
+
+-- 48 -------------------------------------------------------------------
+DO $$
+DECLARE n int; free int; priced int;
+BEGIN
+    SELECT count(*),
+           count(*) FILTER (WHERE status = 'AVAILABLE'),
+           count(*) FILTER (WHERE price = 400.00)
+      INTO n, free, priced
+      FROM seat_map((SELECT p1 FROM t));
+    IF n <> 6 OR free <> 6 OR priced <> 6 THEN
+        RAISE EXCEPTION 'FAIL: seat_map gave % rows, % free, % at 400.00 instead of 6, 6, 6',
+            n, free, priced;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM seat_map((SELECT p1 FROM t))
+                   WHERE label = 'TBOX-E1' AND section = 'TBOX' AND category = 'TVIP') THEN
+        RAISE EXCEPTION 'FAIL: seat_map does not list TBOX-E1 with its section and category';
+    END IF;
+    RAISE NOTICE 'PASS  seat_map               one row per seat: label, section, category, price, status';
+END $$;
+
+-- 49 -------------------------------------------------------------------
+DO $$ BEGIN
+    IF promo_uses_left((SELECT promo_code_id FROM promo_code WHERE code = 'TEST20')) <> 5 THEN
+        RAISE EXCEPTION 'FAIL: the unused code TEST20 should have all 5 redemptions left';
+    END IF;
+    RAISE NOTICE 'PASS  promo_uses_left        an unused code has all its redemptions left';
+END $$;
+
+-- 50 -------------------------------------------------------------------
+DO $$
+DECLARE m text;
+BEGIN
+    INSERT INTO promo_code (code, discount_pct, valid_from, valid_to, max_redemptions)
+        VALUES ('TESTMAX1', 5.00, DATE '2026-01-01', DATE '2099-12-31', 1);
+    INSERT INTO promo_redemption (promo_code_id, booking_id)
+        SELECT promo_code_id, (SELECT bk[2] FROM t) FROM promo_code WHERE code = 'TESTMAX1';
+    IF promo_uses_left((SELECT promo_code_id FROM promo_code WHERE code = 'TESTMAX1')) <> 0 THEN
+        RAISE EXCEPTION 'FAIL: one redemption did not use up a code with a maximum of 1';
+    END IF;
+    INSERT INTO promo_redemption (promo_code_id, booking_id)
+        SELECT promo_code_id, (SELECT bk[3] FROM t) FROM promo_code WHERE code = 'TESTMAX1';
+    RAISE EXCEPTION 'FAIL: a used-up promo code was redeemed again';
+EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS m = MESSAGE_TEXT;
+    IF m LIKE 'FAIL:%' THEN RAISE; END IF;
+    IF m NOT LIKE '%TESTMAX1 is used up%' THEN
+        RAISE EXCEPTION 'FAIL: wrong error from the promo trigger: %', m;
+    END IF;
+    RAISE NOTICE 'PASS  BR5 max_redemptions    a used-up code cannot be redeemed again';
+END $$;
+
+-- 51 -------------------------------------------------------------------
+DO $$
+DECLARE m text;
+BEGIN
+    INSERT INTO promo_code (code, discount_pct, valid_from, valid_to, max_redemptions)
+        VALUES ('TESTOLD', 5.00, DATE '2020-01-01', DATE '2020-12-31', 10);
+    INSERT INTO promo_redemption (promo_code_id, booking_id)
+        SELECT promo_code_id, (SELECT bk[3] FROM t) FROM promo_code WHERE code = 'TESTOLD';
+    RAISE EXCEPTION 'FAIL: a promo code was redeemed outside its validity period';
+EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS m = MESSAGE_TEXT;
+    IF m LIKE 'FAIL:%' THEN RAISE; END IF;
+    IF m NOT LIKE '%TESTOLD is valid from 2020-01-01 to 2020-12-31%' THEN
+        RAISE EXCEPTION 'FAIL: wrong error from the promo trigger: %', m;
+    END IF;
+    RAISE NOTICE 'PASS  BR5 validity period    a code cannot be redeemed outside its period';
+END $$;
+
+-- 52 -------------------------------------------------------------------
+DO $$
+DECLARE a int; seats int[]; total ticket.money_try;
+BEGIN
+    SELECT bk[1], ARRAY[e[1], e[2]] INTO a, seats FROM t;
+    CALL hold_seats(a, seats);
+
+    IF (SELECT count(*) FROM booking_line WHERE booking_id = a AND unit_price = 400.00) <> 2 THEN
+        RAISE EXCEPTION 'FAIL: hold_seats did not add two lines at the list price';
+    END IF;
+    IF (SELECT count(*) FROM seat_status WHERE performance_id = (SELECT p1 FROM t)
+          AND state = 'HELD' AND booking_id = a) <> 2 THEN
+        RAISE EXCEPTION 'FAIL: the two seats are not HELD by booking %', a;
+    END IF;
+    IF (SELECT seats_remaining FROM performance WHERE performance_id = (SELECT p1 FROM t)) <> 4 THEN
+        RAISE EXCEPTION 'FAIL: seats_remaining did not drop from 6 to 4';
+    END IF;
+    SELECT total_amount INTO total FROM booking WHERE booking_id = a;
+    IF total <> 984.00 THEN
+        RAISE EXCEPTION 'FAIL: the total is %, not (800 + 20) * 1.20 = 984.00', total;
+    END IF;
+    RAISE NOTICE 'PASS  hold_seats             two seats HELD, two lines priced, total 984.00';
+END $$;
+
+-- 53 -------------------------------------------------------------------
+DO $$
+DECLARE a int;
+BEGIN
+    SELECT bk[1] INTO a FROM t;
+    CALL confirm_booking(a);
+    IF (SELECT status FROM booking WHERE booking_id = a) <> 'CONFIRMED'
+       OR (SELECT confirmed_at FROM booking WHERE booking_id = a) IS NULL THEN
+        RAISE EXCEPTION 'FAIL: booking % is not CONFIRMED with a confirmation time', a;
+    END IF;
+    IF (SELECT count(*) FROM seat_status WHERE performance_id = (SELECT p1 FROM t)
+          AND state = 'SOLD' AND booking_id = a) <> 2 THEN
+        RAISE EXCEPTION 'FAIL: confirming did not turn both seats SOLD';
+    END IF;
+    RAISE NOTICE 'PASS  confirm_booking        HELD becomes CONFIRMED, both seats SOLD';
+END $$;
+
+-- 54 -------------------------------------------------------------------
+DO $$
+DECLARE m text; b int; seats int[];
+BEGIN
+    -- E1 is SOLD to booking A now; booking B tries to hold it
+    SELECT bk[2], ARRAY[e[1]] INTO b, seats FROM t;
+    CALL hold_seats(b, seats);
+    RAISE EXCEPTION 'FAIL: a sold seat was held for another booking';
+EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS m = MESSAGE_TEXT;
+    IF m LIKE 'FAIL:%' THEN RAISE; END IF;
+    IF m NOT LIKE 'seat TBOX-E1 of performance % is SOLD to booking %, cannot hold it for booking %' THEN
+        RAISE EXCEPTION 'FAIL: wrong error from hold_seats: %', m;
+    END IF;
+    RAISE NOTICE 'PASS  BR1 hold_seats         "%"', m;
+END $$;
+
+-- 55 -------------------------------------------------------------------
+DO $$
+DECLARE b int; seats int[]; before int; failed boolean := false;
+BEGIN
+    -- Atomicity. Booking B asks for E3 (free) and then E1 (sold): the
+    -- procedure holds E3 and fails on E1. The inner block plays the part of
+    -- the failed CALL statement, which PostgreSQL undoes completely; since
+    -- hold_seats neither commits half-way nor catches its own errors, nothing
+    -- of the first seat may survive.
+    SELECT bk[2], ARRAY[e[3], e[1]] INTO b, seats FROM t;
+    SELECT seats_remaining INTO before FROM performance WHERE performance_id = (SELECT p1 FROM t);
+    BEGIN
+        CALL hold_seats(b, seats);
+    EXCEPTION WHEN raise_exception THEN
+        failed := true;
+    END;
+    IF NOT failed THEN
+        RAISE EXCEPTION 'FAIL: holding a sold seat went through';
+    END IF;
+    IF (SELECT state FROM seat_status WHERE performance_id = (SELECT p1 FROM t)
+          AND seat_id = (SELECT e[3] FROM t)) <> 'AVAILABLE' THEN
+        RAISE EXCEPTION 'FAIL: the first seat stayed HELD after the call failed';
+    END IF;
+    IF EXISTS (SELECT 1 FROM booking_line WHERE booking_id = b) THEN
+        RAISE EXCEPTION 'FAIL: a line of the failed hold was left behind';
+    END IF;
+    IF (SELECT seats_remaining FROM performance WHERE performance_id = (SELECT p1 FROM t)) <> before THEN
+        RAISE EXCEPTION 'FAIL: seats_remaining changed although the call failed';
+    END IF;
+    RAISE NOTICE 'PASS  hold_seats atomic      failing on the 2nd seat leaves the 1st untouched';
+END $$;
+
+-- 56 -------------------------------------------------------------------
+DO $$
+DECLARE c int; seats int[]; m text;
+BEGIN
+    -- booking C holds E4, and its hold is then dated 11 minutes back
+    SELECT bk[3], ARRAY[e[4]] INTO c, seats FROM t;
+    CALL hold_seats(c, seats);
+    UPDATE booking SET held_at = now() - interval '11 minutes' WHERE booking_id = c;
+    BEGIN
+        CALL confirm_booking(c);
+        RAISE EXCEPTION 'FAIL: a hold older than 10 minutes was confirmed';
+    EXCEPTION WHEN raise_exception THEN
+        GET STACKED DIAGNOSTICS m = MESSAGE_TEXT;
+        IF m LIKE 'FAIL:%' THEN RAISE; END IF;
+        IF m NOT LIKE '%the hold has expired%' THEN
+            RAISE EXCEPTION 'FAIL: wrong error from confirm_booking: %', m;
+        END IF;
+    END;
+    RAISE NOTICE 'PASS  BR2 confirm_booking    a hold older than 10 minutes cannot be confirmed';
+END $$;
+
+-- 57 -------------------------------------------------------------------
+DO $$
+DECLARE a int; to_perf int; seats int[]; total ticket.money_try;
+BEGIN
+    -- BR7: booking A moves from P1 to P2, keeping E1 and E2 there
+    SELECT bk[1], p2, ARRAY[e[1], e[2]] INTO a, to_perf, seats FROM t;
+    CALL move_booking(a, to_perf, seats);
+
+    IF (SELECT performance_id FROM booking WHERE booking_id = a) <> (SELECT p2 FROM t) THEN
+        RAISE EXCEPTION 'FAIL: the booking still points at the old performance';
+    END IF;
+    IF (SELECT count(*) FROM seat_status WHERE performance_id = (SELECT p2 FROM t)
+          AND state = 'SOLD' AND booking_id = a) <> 2 THEN
+        RAISE EXCEPTION 'FAIL: the new seats are not both SOLD to booking %', a;
+    END IF;
+    IF (SELECT count(*) FROM seat_status WHERE performance_id = (SELECT p1 FROM t)
+          AND seat_id = ANY (seats) AND state = 'AVAILABLE') <> 2 THEN
+        RAISE EXCEPTION 'FAIL: the old seats did not go back on sale';
+    END IF;
+    SELECT total_amount INTO total FROM booking WHERE booking_id = a;
+    IF total <> 984.00
+       OR (SELECT count(*) FROM booking_line WHERE booking_id = a AND unit_price = 400.00) <> 2 THEN
+        RAISE EXCEPTION 'FAIL: moving changed the prices or the total (now %)', total;
+    END IF;
+    RAISE NOTICE 'PASS  BR7 move_booking       new seats SOLD, old seats free, prices unchanged';
+END $$;
+
+-- 58 -------------------------------------------------------------------
+DO $$
+DECLARE a int; to_perf int; seats int[]; m text; failed boolean := false;
+BEGIN
+    -- Atomicity again, in the middle of a move. Booking A goes back to P1:
+    -- ticket 1 to E1, which is free there, ticket 2 to E4, which booking C
+    -- is holding. The procedure moves ticket 1 and fails on ticket 2.
+    SELECT bk[1], p1, ARRAY[e[1], e[4]] INTO a, to_perf, seats FROM t;
+    BEGIN
+        CALL move_booking(a, to_perf, seats);
+    EXCEPTION WHEN raise_exception THEN
+        GET STACKED DIAGNOSTICS m = MESSAGE_TEXT;
+        failed := true;
+    END;
+    IF NOT failed THEN
+        RAISE EXCEPTION 'FAIL: a move onto a held seat went through';
+    END IF;
+    IF m NOT LIKE 'seat TBOX-E4 of performance % is HELD to booking %, cannot move ticket 2 of booking %' THEN
+        RAISE EXCEPTION 'FAIL: wrong error from move_booking: %', m;
+    END IF;
+    IF (SELECT performance_id FROM booking WHERE booking_id = a) <> (SELECT p2 FROM t) THEN
+        RAISE EXCEPTION 'FAIL: the failed move left the booking on another performance';
+    END IF;
+    IF (SELECT count(*) FROM seat_status WHERE performance_id = (SELECT p2 FROM t)
+          AND state = 'SOLD' AND booking_id = a) <> 2 THEN
+        RAISE EXCEPTION 'FAIL: the failed move released a seat of booking %', a;
+    END IF;
+    IF (SELECT state FROM seat_status WHERE performance_id = (SELECT p1 FROM t)
+          AND seat_id = (SELECT e[1] FROM t)) <> 'AVAILABLE' THEN
+        RAISE EXCEPTION 'FAIL: the seat of ticket 1 stayed taken after the move failed';
+    END IF;
+    RAISE NOTICE 'PASS  move_booking atomic    failing on ticket 2 leaves ticket 1 where it was';
+END $$;
+
+-- 59 -------------------------------------------------------------------
+DO $$
+DECLARE a int;
+BEGIN
+    SELECT bk[1] INTO a FROM t;
+    CALL check_in_ticket(a, 1, 'A');
+    IF NOT EXISTS (SELECT 1 FROM check_in ci JOIN staff s ON s.staff_id = ci.door_staff_id
+                   WHERE ci.booking_id = a AND ci.line_no = 1
+                     AND s.full_name = 'Test Kapı Görevlisi') THEN
+        RAISE EXCEPTION 'FAIL: no check-in by the door staff who ran it';
+    END IF;
+    IF (SELECT status FROM booking WHERE booking_id = a) <> 'CHECKED_IN' THEN
+        RAISE EXCEPTION 'FAIL: the first check-in did not move the booking to CHECKED_IN';
+    END IF;
+    RAISE NOTICE 'PASS  BR3 check_in_ticket    the ticket is in, the booking is CHECKED_IN';
+END $$;
+
+-- 60 -------------------------------------------------------------------
+DO $$
+DECLARE m text; a int;
+BEGIN
+    -- the same ticket at another gate: the nested block of the procedure
+    -- turns the primary-key violation into the message below
+    SELECT bk[1] INTO a FROM t;
+    CALL check_in_ticket(a, 1, 'B');
+    RAISE EXCEPTION 'FAIL: the same ticket was checked in twice';
+EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS m = MESSAGE_TEXT;
+    IF m LIKE 'FAIL:%' THEN RAISE; END IF;
+    IF m NOT LIKE 'ticket 1 of booking % was already checked in at % at gate A' THEN
+        RAISE EXCEPTION 'FAIL: wrong error from check_in_ticket: %', m;
+    END IF;
+    RAISE NOTICE 'PASS  BR3 check_in_ticket    "%"', m;
 END $$;
 
 \echo ''

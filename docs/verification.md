@@ -17,7 +17,7 @@ From an empty database:
 ```bash
 createdb ticketdb
 ./build.sh ticketdb                                                  # 0
-psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/20_tests.sql ; echo $?    # 0, 47 PASS lines
+psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/20_tests.sql ; echo $?    # 0, 60 PASS lines
 psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/10_queries.sql ; echo $?  # 0
 python3 docs/verify_fds.py ; echo $?                                 # 0
 python3 docs/verify_fds.py --broken ; echo $?                        # 1
@@ -37,7 +37,7 @@ separate script and is not part of this timing.
 The tests run against the built database, not against a bare schema: they
 create their own rows, work only on those, and roll everything back at the end,
 so the database is unchanged and the suite can be run again at once. Running it
-on a schema with no sample data gives the same 47 `PASS` lines.
+on a schema with no sample data gives the same 60 `PASS` lines.
 
 ## The build is reproducible
 
@@ -65,7 +65,7 @@ ERROR:  FAIL: a city outside the six was accepted
 exit code 3
 ```
 
-Restoring the constraint returns the suite to 47 `PASS` lines and exit code 0.
+Restoring the constraint returns the suite to 60 `PASS` lines and exit code 0.
 
 **A wrong setup error.** Catching the error class alone is not enough: a mistake
 in a test's own fixture can raise the same class from a different constraint,
@@ -162,6 +162,55 @@ exactly what the old trigger did.
 Query 8 deliberately keeps its own copy of the formula rather than calling
 `booking_total()`: if the function were wrong, the stored totals and the check
 would be wrong in the same way and the check would see nothing.
+
+**The procedures, and a failure in the middle.** Tests 48 to 60 cover the
+three functions and the four procedures of `sql/02_functions.sql`. A refusal
+names the object and the numbers involved, in the form the assignment asks for:
+
+```
+seat TBOX-E1 of performance 139 is SOLD to booking 429, cannot hold it for booking 430
+ticket 1 of booking 435 was already checked in at 10:58 at gate A
+```
+
+Each procedure is one atomic unit: it has no `COMMIT` inside and never
+swallows its own error, so a failed `CALL` is undone completely. Here it is on
+a freshly built database, at the `psql` prompt. Booking 412 is new; seat 217
+of performance 2 is free and seat 221 is sold, and `hold_seats` holds the
+first before it reaches the second:
+
+```
+--- before
+ seat_id |  seat  |   state   | booking_id
+     217 | BOX-A1 | AVAILABLE |
+     221 | BOX-A5 | SOLD      |        230
+ seats_remaining = 220
+
+CALL hold_seats(412, ARRAY[217, 221]);
+ERROR:  seat BOX-A5 of performance 2 is SOLD to booking 230, cannot hold it for booking 412
+
+--- after the failed CALL
+     217 | BOX-A1 | AVAILABLE |
+     221 | BOX-A5 | SOLD      |        230
+ lines of booking 412 = 0
+ seats_remaining = 220
+```
+
+BOX-A1 had been held, had become line 1 of booking 412 and had taken a seat
+off `seats_remaining` before the error; none of that survived. Tests 55 and 58 check the same thing for `hold_seats`
+and for `move_booking`, where ticket 1 is moved before ticket 2 fails.
+
+The test that guards this can fail. A "best effort" `hold_seats` that skips a
+seat it cannot hold instead of failing — the usual way atomicity gets lost —
+stops the suite at test 54 with `FAIL: a sold seat was held for another
+booking`, exit 3.
+
+`check_in_ticket` contains the project's nested `BEGIN … EXCEPTION` block. It
+does not look for an earlier check-in before inserting, because two gates
+scanning the same ticket at once could both look and both insert; it inserts
+and lets the primary key of `check_in` decide. Entering the `EXCEPTION`
+clause rolls back to the savepoint PostgreSQL set at the block's `BEGIN`, so
+the failed insert leaves nothing, and the clause turns the bare key violation
+into the message above.
 
 **A consistency check inside the data.** Query 8 of `sql/10_queries.sql`
 recomputes every booking's total from its lines, its promo discount, the 10.00
