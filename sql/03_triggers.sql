@@ -4,8 +4,10 @@
 --                                     and refuse a move the current state does
 --                                     not allow                      (BR1, BR6)
 --   2. booking status update       -> refuse an invalid transition        (BR3)
---   3. booking_line insert         -> fill the price from the price list and
---                                     keep the booking total correct  (BR4, BR9)
+--   3. booking_line / redemption   -> fill the price from the price list, and
+--                                     keep the booking total correct whenever
+--                                     a line or a promo code is added, changed
+--                                     or removed                     (BR4, BR9)
 --   4. price_list / organizer      -> write the old and new value to the audit
 --                                     log as jsonb                        (BR11)
 --
@@ -143,59 +145,49 @@ CREATE TRIGGER booking_line_price_bi
 BEFORE INSERT ON ticket.booking_line
 FOR EACH ROW EXECUTE FUNCTION ticket.trg_booking_line_price();
 
--- The total is recomputed from scratch after every change to the lines, which
--- is the same arithmetic query 8 checks. A statement-level trigger is enough
--- here and runs once for a multi-row insert instead of once per ticket.
+-- BR9 must hold after every change to what a booking is made of: a line added,
+-- a line changed, a line removed, a promo code redeemed or taken back. Each of
+-- those has its own trigger below, and all five call the same function, which
+-- asks booking_total() in 02_functions.sql for the new figure.
+--
+-- They are statement triggers with a transition table: a 1,344-line insert in
+-- the seed recomputes each booking once, not once per ticket. The transition
+-- table is called "changed" in all five, which is what lets one function serve
+-- both tables and all three kinds of change.
+--
+-- The DELETE triggers were added after a test on a two-line booking showed
+-- that removing one line left the total at the price of both (test 46).
 CREATE FUNCTION ticket.trg_booking_total() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
-    UPDATE ticket.booking b
-    SET total_amount = round((round(l.net
-                                    - round(l.net * coalesce(pc.discount_pct, 0) / 100, 2)
-                                    + 10.00 * l.tickets, 2)) * 1.20, 2)
-    FROM (SELECT booking_id, count(*) AS tickets, sum(unit_price) AS net
-          FROM ticket.booking_line GROUP BY booking_id) l
-    LEFT JOIN ticket.promo_redemption r USING (booking_id)
-    LEFT JOIN ticket.promo_code pc USING (promo_code_id)
-    WHERE b.booking_id = l.booking_id
-      AND b.booking_id IN (SELECT booking_id FROM changed);
+    UPDATE ticket.booking
+    SET total_amount = ticket.booking_total(booking_id)
+    WHERE booking_id IN (SELECT booking_id FROM changed);
     RETURN NULL;
 END;
 $$;
 
-CREATE TRIGGER booking_line_total_ai
-AFTER INSERT ON ticket.booking_line
+CREATE TRIGGER booking_line_total_ai AFTER INSERT ON ticket.booking_line
 REFERENCING NEW TABLE AS changed
 FOR EACH STATEMENT EXECUTE FUNCTION ticket.trg_booking_total();
 
-CREATE TRIGGER booking_line_total_au
-AFTER UPDATE ON ticket.booking_line
+CREATE TRIGGER booking_line_total_au AFTER UPDATE ON ticket.booking_line
 REFERENCING NEW TABLE AS changed
 FOR EACH STATEMENT EXECUTE FUNCTION ticket.trg_booking_total();
 
--- A promo code is redeemed after the lines exist, so the discount has to be
--- applied to the total at that moment too (BR5 and BR9 together).
-CREATE FUNCTION ticket.trg_redemption_total() RETURNS trigger
-LANGUAGE plpgsql AS $$
-BEGIN
-    UPDATE ticket.booking b
-    SET total_amount = round((round(l.net
-                                    - round(l.net * pc.discount_pct / 100, 2)
-                                    + 10.00 * l.tickets, 2)) * 1.20, 2)
-    FROM (SELECT booking_id, count(*) AS tickets, sum(unit_price) AS net
-          FROM ticket.booking_line WHERE booking_id = NEW.booking_id
-          GROUP BY booking_id) l,
-         ticket.promo_code pc
-    WHERE b.booking_id = NEW.booking_id
-      AND l.booking_id = NEW.booking_id
-      AND pc.promo_code_id = NEW.promo_code_id;
-    RETURN NULL;
-END;
-$$;
+CREATE TRIGGER booking_line_total_ad AFTER DELETE ON ticket.booking_line
+REFERENCING OLD TABLE AS changed
+FOR EACH STATEMENT EXECUTE FUNCTION ticket.trg_booking_total();
 
-CREATE TRIGGER redemption_total_ai
-AFTER INSERT ON ticket.promo_redemption
-FOR EACH ROW EXECUTE FUNCTION ticket.trg_redemption_total();
+-- a promo code is redeemed after the lines exist, so the discount reaches the
+-- total at that moment (BR5 and BR9 together), and leaves it if taken back
+CREATE TRIGGER redemption_total_ai AFTER INSERT ON ticket.promo_redemption
+REFERENCING NEW TABLE AS changed
+FOR EACH STATEMENT EXECUTE FUNCTION ticket.trg_booking_total();
+
+CREATE TRIGGER redemption_total_ad AFTER DELETE ON ticket.promo_redemption
+REFERENCING OLD TABLE AS changed
+FOR EACH STATEMENT EXECUTE FUNCTION ticket.trg_booking_total();
 
 
 -- ============================================================ 4. audit log
