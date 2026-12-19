@@ -1,6 +1,6 @@
 # Verification
 
-Three things check this project, and all three are meant to fail loudly when
+Four things check this project, and all four are meant to fail loudly when
 something is wrong.
 
 | Command | Expected exit code |
@@ -8,6 +8,8 @@ something is wrong.
 | `./build.sh ticketdb` | `0` — the whole database is rebuilt from empty |
 | `psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/20_tests.sql` | `0` — every constraint rejects what it must |
 | the same, with any one constraint dropped | `3` — the test raises, psql stops |
+| `psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/21_security_tests.sql` | `0` — every role can do its job and nothing more |
+| the same, with any one privilege widened | `3` — the test raises, psql stops |
 | `python3 docs/verify_fds.py` | `0` — every normalization claim of Part B holds |
 | `python3 docs/verify_fds.py --broken` | `1` — a corrupted dependency is detected |
 | `python3 docs/verify_fds.py --self-test` | `0` — passes only if the corrupted input is caught |
@@ -18,6 +20,7 @@ From an empty database:
 createdb ticketdb
 ./build.sh ticketdb                                                  # 0
 psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/20_tests.sql ; echo $?    # 0, 64 PASS lines
+psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/21_security_tests.sql ; echo $?   # 0, 16 PASS lines
 psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/10_queries.sql ; echo $?  # 0
 python3 docs/verify_fds.py ; echo $?                                 # 0
 python3 docs/verify_fds.py --broken ; echo $?                        # 1
@@ -30,8 +33,9 @@ an environment variable:
 PSQL="/c/Program Files/PostgreSQL/18/bin/psql.exe" ./build.sh ticketdb
 ```
 
-`build.sh` rebuilds everything from empty in about **one second** on the test
-machine, well inside the two-minute limit. The performance data of Part F is a
+`build.sh` rebuilds everything from empty in about **two seconds** on the test
+machine, well inside the two-minute limit. It has to run as a superuser, because
+it creates the roles. The performance data of Part F is a
 separate script and is not part of this timing.
 
 The tests run against the built database, not against a bare schema: they
@@ -282,6 +286,102 @@ closure is 14 instead of 16, the candidate key comes out as `(category_code,
 order_no, seat_code)` instead of `(order_no, seat_code)`, and `ORDER_LINE` is no
 longer in BCNF. Exit code 1.
 
+## Security
+
+`sql/21_security_tests.sql` takes each of the seven roles with `SET ROLE` and
+tries one thing the role is there for and at least one it is not. The clerk
+and the door staff are first logged in as the demo users with
+`SET SESSION AUTHORIZATION`, because `check_in_ticket` and the row-level
+security policy go by the user who logged in (`session_user`), not by the role
+in use (`current_user`). On a freshly built database:
+
+```
+=== ticket_admin ===
+PASS  ticket_admin       allowed  changes prices; the audit log names ticket_admin
+PASS  ticket_admin       denied   DELETE FROM audit_log: permission denied for table audit_log
+
+=== box_office_clerk (logged in as clerk_demo) ===
+PASS  box_office_clerk   allowed  sells two seats with a promo code, takes the payment, then cancels and refunds
+PASS  box_office_clerk   denied   UPDATE seat_status: permission denied for table seat_status
+
+=== door_staff (logged in as door_demo) ===
+PASS  door_staff         allowed  sees 47 bookings, all at venue 1, reads the seat map, checks one in
+PASS  door_staff         denied   INSERT INTO check_in: permission denied for table check_in
+PASS  door_staff (RLS)   cannot see booking 1 of another venue; check-in refused: "booking 1 is at venue 5, but door_demo works at venue 1"
+
+=== event_planner ===
+PASS  event_planner      allowed  adds a performance and changes prices
+PASS  event_planner      denied   UPDATE performance SET seats_remaining: permission denied for table performance
+
+=== finance_officer ===
+PASS  finance_officer    allowed  registers an organizer, reads and raises a commission rate (BR12), records a refund
+PASS  finance_officer    denied   CALL hold_seats: permission denied for procedure hold_seats
+
+=== marketing_officer ===
+PASS  marketing_officer  allowed  creates a promo code and reads the organizer directory
+PASS  marketing_officer  denied   reading commission_rate (BR12): permission denied for table organizer
+
+=== auditor ===
+PASS  auditor            allowed  reads the audit log (4 price changes by event_planner), no contract terms
+PASS  auditor            denied   UPDATE booking: permission denied for table booking
+PASS  auditor            denied   reading commission_rate (BR12): permission denied for table organizer
+
+All security tests finished: every line above is PASS.
+```
+
+**Every denial can fail.** Each test was re-run on a copy of the database with
+the one privilege it is about widened. Every run stopped at that test, exit 3:
+
+| Widened on purpose | The run stops with |
+|---|---|
+| `GRANT DELETE ON audit_log TO ticket_admin` | `FAIL: ticket_admin could delete from the audit log` |
+| `GRANT UPDATE ON seat_status TO box_office_clerk` | `FAIL: box_office_clerk could write seat_status` |
+| `ALTER FUNCTION trg_booking_total() SECURITY INVOKER` | `permission denied for table booking` (in the clerk's sale) |
+| door staff policy `USING (true)` | `FAIL: door_demo sees 413 bookings, 366 of them at other venues` |
+| door staff policy `USING (false)` | `FAIL: door_demo sees 0 bookings, 0 of them at other venues` |
+| the venue check taken out of `check_in_ticket` | `FAIL: door_demo checked in booking 1 of another venue` |
+| `GRANT INSERT ON check_in TO door_staff` | `FAIL: door_staff could write check_in directly` |
+| `GRANT UPDATE ON performance TO event_planner` | `FAIL: event_planner could write seats_remaining` |
+| `GRANT EXECUTE ON PROCEDURE hold_seats TO PUBLIC` | `FAIL: finance_officer could call hold_seats` |
+| `GRANT SELECT ON organizer TO marketing_officer` | `FAIL: marketing_officer could read commission rates` |
+| auditor's audit-log policy `USING (true)` | `FAIL: the auditor sees 4 price and 1 contract changes` |
+| `GRANT UPDATE ON booking TO auditor` | `FAIL: the auditor could change a booking` |
+| `GRANT SELECT ON organizer TO auditor` | `FAIL: the auditor could read commission rates` |
+
+Every denied statement is one that would have worked if it were allowed: the
+clerk tries to block every free seat, finance tries to fill a booking that is
+really waiting for seats. So a widened privilege shows up as the test's own
+`FAIL`, not as some unrelated error.
+
+Two of these rows explain a design choice. The total trigger is
+`SECURITY DEFINER` because otherwise it writes the total with the clerk's rights,
+and the clerk has none on totals. `check_in_ticket` compares the two venues
+itself because it runs as its owner, whom row-level security does not filter.
+
+**Who is recorded.** Inside a `SECURITY DEFINER` procedure `current_user` is the
+owner, so `hold_seats` writes `session_user` into the seat history. After
+`clerk_demo` holds a seat, the history row says `changed_by = clerk_demo`.
+
+**Roles belong to the server, not to one database.** If another database on the
+same server grants anything to `ticket_admin`, `DROP ROLE` cannot work. The
+first version of `00_reset.sql` stopped there, and so did the build:
+
+```
+psql:sql/00_reset.sql:19: ERROR:  role "ticket_admin" cannot be dropped because some objects depend on it
+```
+
+The reset now keeps such a role, and `05_security.sql` creates a role only if
+it is missing. Built next to another database that uses the roles:
+
+```
+NOTICE:  role ticket_admin is still used by another database; keeping it
+...
+done in 2s
+```
+
+Both databases then pass `sql/21_security_tests.sql`, and either can be rebuilt
+without breaking the other.
+
 ## What the sample data guarantees
 
 Checked after every build:
@@ -290,10 +390,10 @@ Checked after every build:
 |---|---|
 | BR1 — one current status per seat per performance | the primary key of `seat_status`; every seat of the hall gets exactly one row |
 | BR6 — the current status is the latest history row | every seat gets a creation row and every change its own row |
-| BR6 — `seats_remaining` is the number of free seats | recomputed from `seat_status` at the end of the seed |
-| BR9 — the booking total | computed once in the seed and re-checked by query 8 |
+| BR6 — `seats_remaining` is the number of free seats | kept by the seat-history trigger, row by row |
+| BR9 — the booking total | written by the total triggers and re-checked by query 8 |
 | BR8 — refunds never exceed payments | each refund is the amount of one of that booking's payments, and the refund trigger checks it |
-| BR5 — redemptions within the period and under the maximum | the promo code is chosen by the month of the booking |
+| BR5 — redemptions within the period and under the maximum | the promo code is chosen by the month of the booking, and the redemption trigger checks it |
 | at least 3 performances ≥ 90 % sold | three cinema screenings sell 148 of their 160 seats |
 | all activity inside 2026 | holds are never dated before 2 January 2026 |
 

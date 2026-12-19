@@ -32,9 +32,11 @@ sql/01_schema.sql          tables, domains, enums and constraints
 sql/02_functions.sql       seat_map, booking_amounts, booking_total, promo_uses_left, five procedures
 sql/03_triggers.sql        the triggers of BR1, BR3, BR4/BR9, BR5, BR8 and BR11
 sql/04_views.sql           the five required views
+sql/05_security.sql        roles, privileges and row-level security
 sql/06_seed.sql            sample data for the whole of 2026
 sql/10_queries.sql         the twenty queries of the scenario
 sql/20_tests.sql           negative and positive tests for the constraints
+sql/21_security_tests.sql  one allowed and one denied action for every role
 perf/                      (final) performance data generator
 concurrency/               (final) the four concurrency experiments
 ```
@@ -55,8 +57,9 @@ each entry is submitted when it is ready, up to the end of the term.
 `build.sh` creates everything in an empty database, every file with
 `psql -v ON_ERROR_STOP=1`, so the first error stops the build. It skips the
 files of the final submission until they exist, and runs `ANALYZE` at the end.
-A full rebuild takes about a second; the performance data of Part F is a
-separate script and is not part of it.
+A full rebuild takes about two seconds; the performance data of Part F is a
+separate script and is not part of it. Run it as a superuser such as
+`postgres`: it creates the roles.
 
 ```bash
 createdb ticketdb
@@ -105,9 +108,9 @@ SELECT * FROM seat_map(2) WHERE label IN ('BOX-A2', 'BOX-A3');  -- both SOLD
 another performance of the same event (BR7), and `cancel_booking(booking)`
 cancels a held or confirmed one and gives its seats back (BR3). `check_in_ticket(booking, ticket,
 gate)` finds the door staff member by the database login that calls it
-(`staff.login_name`), so it works for a login registered as door staff; the
-demo login for that comes with the security part. Every procedure is
-all-or-nothing: a failed call leaves no partial change.
+(`staff.login_name`) and accepts only tickets of that person's venue; the demo
+login `door_demo` is door staff at venue 1. Every procedure is all-or-nothing:
+a failed call leaves no partial change.
 
 ## Running the queries
 
@@ -166,6 +169,8 @@ psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/20_tests.sql   # expected: 64 PASS, e
 |---|---|
 | `psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/20_tests.sql` | `0` |
 | the same, with any one constraint dropped | `3` |
+| `psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/21_security_tests.sql` | `0` |
+| the same, with any one privilege widened | `3` |
 | `python3 docs/verify_fds.py` | `0` |
 | `python3 docs/verify_fds.py --broken` | `1` |
 | `python3 docs/verify_fds.py --self-test` | `0` |
@@ -173,6 +178,31 @@ psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/20_tests.sql   # expected: 64 PASS, e
 `docs/verification.md` holds the recorded output of all of these, including a run
 with `venue_city_ck` dropped, which fails at test 1 and exits with code 3, and a
 run where a wrong test fixture makes a different constraint fire.
+
+## Roles and security
+
+`sql/05_security.sql` creates the seven `NOLOGIN` group roles of the scenario —
+`ticket_admin`, `box_office_clerk`, `door_staff`, `event_planner`,
+`finance_officer`, `marketing_officer`, `auditor` — and two demo logins that are
+members of them: `clerk_demo` (box office) and `door_demo` (door staff at
+venue 1). Nothing is open to `PUBLIC`; each role gets what its job needs, and
+the top of the file says what that is. Clerks change seats only through the
+procedures, only `finance_officer` and `ticket_admin` can read the contract
+terms (BR12), and door staff see only the bookings of their own venue
+(row-level security).
+
+```bash
+psql -v ON_ERROR_STOP=1 -d ticketdb -f sql/21_security_tests.sql   # expected: 16 PASS, exit code 0
+```
+
+Every role gets one allowed and at least one denied action, and a denied one
+prints PostgreSQL's own `permission denied for …` message. The demo logins'
+password is `demo`, for the demo only:
+
+```bash
+psql -U clerk_demo -d ticketdb    # sells through the procedures
+psql -U door_demo  -d ticketdb    # sees 47 bookings, all at venue 1
+```
 
 ## AI tools
 
